@@ -14,6 +14,10 @@
 //!   `TextPositionSelector`.
 //! * [`anchor()`]: a target back to spans, in the order the specification
 //!   gives.
+//! * [`Outline`]: where the headings and formulas are, and quotes written
+//!   with formulas as TeX.
+//! * [`place()`]: every annotation anchored and in reading order, under its
+//!   heading, for the sidebar and the Markdown export.
 //! * [`collection`]: export as an `AnnotationCollection`, and import of what
 //!   other tools write.
 //! * [`merge()`]: layering annotations onto others by `id`.
@@ -34,11 +38,17 @@ pub use model::{
 pub mod projection;
 pub use projection::{Projection, Span};
 
+pub mod outline;
+pub use outline::{Formula, Heading, Math, Outline, Piece};
+
 pub mod select;
 pub use select::{Selection, select};
 
 pub mod anchor;
 pub use anchor::{Anchoring, Method, Unanchored, anchor};
+
+pub mod place;
+pub use place::{Identity, Placed, anchor_annotation, place};
 
 pub mod collection;
 pub use collection::{AnnotationCollection, AnnotationPage, ImportError, Imported, export, import};
@@ -49,4 +59,4 @@ pub use merge::{Merged, merge};
 pub mod ni;
 
 mod time;
-pub use time::timestamp;
+pub use time::{date, timestamp};

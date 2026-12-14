@@ -44,8 +44,24 @@ Also, we try to adhere to the [Conventional Commits specification](https://www.c
     `target.source` when the document declares an absolute one.
   - `app/tests/dom.rs`: 24 tests under wasm-bindgen-test, run in Chromium 152
     and Firefox 162, and a CI job for Firefox and Chrome.
-- The phase 0 spike in `app/`, and its findings in `app/README.md`. It now
-  runs on the DOM layer, with click-to-focus.
+- The interface (phase 3), `app/src/ui/`:
+  - Open a file, drop one, or open the bundled sample (F1).
+  - A menu after a selection, *Comment* and *Highlight*, and a comment
+    editor; an empty comment saves a plain highlight (F2).
+  - A popover over a highlight listing every annotation at that point, with
+    edit and a delete that asks once more (F3).
+  - A sidebar in document order, grouped under the nearest heading, with the
+    quote, the comment, its creator and date, badges for ambiguous quotes
+    and annotations made on another version, and an *Unanchored* group (F4).
+  - Settings: the reader's name and IRI for `creator`, kept in this browser,
+    and an opt-in for the page's scripts that reloads the document.
+  - `app/tests/ui.rs`: the app mounted whole and driven as a reader would, in
+    Firefox 162 and Chrome 159.
+- The core gained `Outline` (headings and formulas, quotes written with
+  formulas as TeX), `place` (annotations anchored and in reading order) and
+  `date`.
+- The phase 0 spike in `app/`, with its findings in `app/README.md`. The
+  interface replaced it in phase 3.
 - A first fixture family, `tests/quarto`: a Quarto document with MathML,
   rendered by Quarto 1.8.27.
 - An escalation, `escalations/mathml-highlight`: neither Chromium nor Firefox

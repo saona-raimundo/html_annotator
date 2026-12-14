@@ -5,11 +5,20 @@ document never leaves the browser: it is rendered in a sandboxed iframe whose
 own scripts do not run, and everything else happens in WebAssembly on this
 page.
 
-**Currently the spike, on the finished DOM layer (phase 2).** It loads a file
-into a script-disabled iframe and, for each selection made in it, shows both
-selectors and highlights what they select. Clicking a highlight, or a
-selection in the side panel, brings it into focus. The real interface is
-phase 3. The findings of phase 0 are below.
+- **Open** a file, drop one on the page, or try the bundled sample (F1).
+- **Select** text: a menu offers *Comment*, which opens an editor, and
+  *Highlight*. An empty comment saves a plain highlight (F2).
+- **Click** a highlight: a popover lists every annotation at that point, each
+  with *Edit* and *Delete*. Delete asks once more before it deletes (F3).
+- **The sidebar** lists every annotation in document order under its
+  nearest heading, with the quote and the comment. Clicking one brings it
+  into view and puts it in focus; an annotation whose text is gone is listed
+  under *Unanchored* rather than dropped (F4).
+- **Settings**: your name, which becomes the annotations' `creator`, an
+  optional IRI such as an ORCID iD, and whether the page's scripts may run
+  (off by default; for trusted files only).
+
+The findings of phase 0 are at the end.
 
 ## Development
 
@@ -17,15 +26,10 @@ phase 3. The findings of phase 0 are below.
 just setup      # once: wasm32 target, trunk, leptosfmt, wasm-bindgen-test-runner
 just serve      # http://localhost:8080, reloads on change
 just check      # fmt and clippy, on the wasm target
-just test       # the DOM layer's tests, headless in Firefox and Chrome
+just test       # the browser tests, headless in Firefox and Chrome
 just test-here  # the same, served at http://127.0.0.1:8000 for any browser
 just build      # release bundle into ../docs, as CI will publish it
 ```
-
-`http://localhost:8080/?selftest` loads the Quarto sample and makes three
-selections itself, through the path a mouse selection takes, and writes what
-it found as JSON into `#report`. That is how a browser is checked without
-anyone at the controls.
 
 - Framework: [leptos](https://leptos.dev/) (client-side rendering)
 - Bundler: [trunk](https://trunkrs.dev/)
@@ -39,21 +43,28 @@ anyone at the controls.
   units and code points), reads the selection widened to whole formulas and
   grapheme clusters, paints highlights, hit-tests points and scrolls. A
   library (`src/lib.rs`) so its tests can link it.
-- `src/main.rs`: the interface.
+- `src/ui/`: the interface, in Leptos. `mod.rs` holds the state: the W3C
+  annotations themselves, and what is derived from them through the core's
+  `place`. `overlays.rs` is the menu, the popover and the editor;
+  `sidebar.rs` the list; `settings.rs` the reader's name and the sandbox.
+- `src/main.rs`: starts the interface.
 - `tests/dom.rs`: the DOM layer in a real browser, under wasm-bindgen-test.
+- `tests/ui.rs`: the interface, mounted whole and driven as a reader would:
+  a file through the file input, a selection in the frame, the app's own
+  buttons.
 - `assets/`: the stylesheet.
 - `../docs`: build output, git-ignored.
 
-### Testing the DOM layer
+### Testing in browsers
 
-`tests/dom.rs` runs in a browser, through `wasm-bindgen-test-runner`, which
+`tests/dom.rs` and `tests/ui.rs` run in a browser, through `wasm-bindgen-test-runner`, which
 `.cargo/config.toml` names as the runner for the wasm target. It has to be
 the version of wasm-bindgen in `Cargo.lock`, which `just setup` installs.
 `just test` needs `geckodriver` and `chromedriver` on the PATH. Without them,
 `just test-here` serves the tests at a local address; opening it in any
-browser runs them and shows the result. That is how they were run during
-development, in Chromium 152 and Firefox 162; CI runs them headless in
-Firefox and Chrome.
+browser runs them and shows the result. During development they ran headless
+in Firefox 162 through geckodriver, and in Chrome 159 by loading that address
+with `--headless --dump-dom`; CI runs them headless in Firefox and Chrome.
 
 ## The DOM layer's decisions
 
@@ -90,6 +101,30 @@ pdf_annotation_extractor does. Folded into the parent instead, the root
 `Cargo.lock` would gain leptos and wasm-bindgen, `cargo clippy --all-targets`
 at the root would lint the interface, and the MSRV job would start measuring
 the app's floor rather than the core's.
+
+## The interface's decisions
+
+- **The annotations are the state.** The interface holds the W3C
+  annotations exactly as they will be exported; the sidebar, the popover
+  and the highlights are derived from them through the core's `place`, so
+  nothing on screen can disagree with the file.
+- **The menu offers *Highlight* beside *Comment*.** The specification asks
+  for a *Comment* button whose empty comment saves a highlight; the second
+  button saves that step.
+- **Delete asks once more, and there is no undo.** The second press is the
+  confirmation. Exported files remain the record to go back to.
+- **A click elsewhere closes the menu and the popover, not the editor**,
+  which holds a draft. *Cancel* or Escape closes it.
+- **Ids are minted from `crypto.getRandomValues`**, not
+  `crypto.randomUUID`, which browsers only offer on secure origins: served
+  over plain HTTP from another machine, the app could otherwise make no
+  annotation.
+- **An ORCID iD typed bare becomes `https://orcid.org/…`**, and anything
+  else must parse as an absolute IRI; otherwise the id made for this browser
+  is used, and the settings say so.
+- **Turning page scripts on reloads the document.** A sandbox only applies
+  from the frame's next navigation, and Leptos updates the frame in place, so
+  the change sets the sandbox and then the frame's `srcdoc` again.
 
 ## Phase 0 findings
 

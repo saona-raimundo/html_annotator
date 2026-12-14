@@ -23,6 +23,16 @@ pub fn timestamp(unix_millis: i64) -> Option<String> {
         .map(|t| t.to_string())
 }
 
+/// The UTC date of `text`, `2026-10-11`, if it is a date-time with a time
+/// zone.
+///
+/// UTC rather than the reader's zone: the timestamps are written in UTC, a
+/// shared file is read in many zones, and the same annotation should carry
+/// the same date for all of its readers.
+pub fn date(text: &str) -> Option<String> {
+    instant(text).map(|t| t.strftime("%Y-%m-%d").to_string())
+}
+
 /// `text` as an instant, if it is a date-time with a time zone.
 ///
 /// The REC says a `sourceDate` SHOULD carry a time zone; one without is not
@@ -56,6 +66,14 @@ mod tests {
         assert!(ours.is_some());
         assert_eq!(instant("2015-01-28T12:00:00.000Z"), ours);
         assert_eq!(instant("2015-01-28T13:00:00+01:00"), ours);
+    }
+
+    #[test]
+    fn dates_are_utc() {
+        assert_eq!(date("2026-10-11T23:30:00Z").as_deref(), Some("2026-10-11"));
+        // Half past midnight in Paris is still the day before in UTC.
+        assert_eq!(date("2026-10-12T00:30:00+02:00").as_deref(), Some("2026-10-11"));
+        assert_eq!(date("not a date"), None);
     }
 
     #[test]

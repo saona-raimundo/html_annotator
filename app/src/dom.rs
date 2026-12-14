@@ -19,23 +19,39 @@
 //! `unchecked_ref`, and nothing that takes a node of the frame may do
 //! otherwise.
 
-use html_annotator::{Projection, Span};
+use std::sync::Arc;
+
+use html_annotator::{Heading, Outline, Projection, Span};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use web_sys::{Document, Element, Event, EventTarget, Node, Range, Text, Window};
 
 const MATHML: &str = "http://www.w3.org/1998/Math/MathML";
+const XHTML: &str = "http://www.w3.org/1999/xhtml";
 
 // ------------------------------------------------------------------ the page
 
 /// The text projection of a document, the Text nodes it was read from, and
 /// its formulas.
 pub struct Page {
-    pub projection: Projection,
+    /// Shared, so that the interface's state can hold it without copying the
+    /// text of the whole document.
+    pub projection: Arc<Projection>,
     /// Every non-empty Text node in the projection, in document order.
     pieces: Vec<Piece>,
     /// Every outermost `<math>` with rendered text, in document order.
     formulas: Vec<Formula>,
+    /// Every `<h1>` to `<h6>` with text, in document order.
+    headings: Vec<Heading>,
+}
+
+/// A box of the frame's viewport, in CSS pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rect {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
 }
 
 struct Piece {
@@ -92,10 +108,61 @@ impl Page {
         let mut reader = Reader::default();
         reader.read(&body);
         Some(Page {
-            projection: Projection::new(reader.text),
+            projection: Arc::new(Projection::new(reader.text)),
             pieces: reader.pieces,
             formulas: reader.formulas,
+            headings: reader.headings,
         })
+    }
+
+    /// The headings and formulas, as the core needs them to group
+    /// annotations and to write formulas as TeX.
+    pub fn outline(&self) -> Outline {
+        Outline {
+            headings: self.headings.clone(),
+            formulas: self
+                .formulas
+                .iter()
+                .map(|formula| html_annotator::Formula {
+                    span: formula.span,
+                    tex: formula.tex.clone(),
+                    display: formula.display,
+                })
+                .collect(),
+        }
+    }
+
+    /// The boxes `span` occupies in the frame's viewport, one per line.
+    pub fn rects(&self, document: &Document, span: Span) -> Vec<Rect> {
+        let Some(range) = self.range_of(document, span) else {
+            return Vec::new();
+        };
+        let rects: Vec<Rect> = range
+            .get_client_rects()
+            .map(|list| {
+                (0..list.length())
+                    .filter_map(|i| list.get(i))
+                    .filter(|rect| rect.width() > 0.0 || rect.height() > 0.0)
+                    .map(|rect| Rect {
+                        left: rect.left(),
+                        top: rect.top(),
+                        right: rect.right(),
+                        bottom: rect.bottom(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !rects.is_empty() {
+            return rects;
+        }
+        // A collapsed range has no client rects, only a bounding one.
+        let rect = range.get_bounding_client_rect();
+        vec![Rect {
+            left: rect.left(),
+            top: rect.top(),
+            right: rect.right(),
+            bottom: rect.bottom(),
+        }]
     }
 
     pub fn text_nodes(&self) -> usize {
@@ -285,6 +352,8 @@ enum Step {
     Visit(Node),
     /// Leaving an outermost `<math>`, which began at this code point.
     LeaveMath(Element, usize),
+    /// Leaving the heading at this index of `Reader::headings`.
+    LeaveHeading(usize),
 }
 
 #[derive(Default)]
@@ -293,6 +362,7 @@ struct Reader {
     len: usize,
     pieces: Vec<Piece>,
     formulas: Vec<Formula>,
+    headings: Vec<Heading>,
 }
 
 impl Reader {
@@ -310,6 +380,10 @@ impl Reader {
                         self.formulas
                             .push(Formula::new(element, Span::new(start, self.len)));
                     }
+                    continue;
+                }
+                Step::LeaveHeading(i) => {
+                    self.headings[i].span.end = self.len;
                     continue;
                 }
             };
@@ -331,12 +405,26 @@ impl Reader {
                             steps.push(Step::LeaveMath(element.clone(), self.len));
                             push_children(&mut steps, element);
                         }
+                        // Its span ends where its text does, so a heading
+                        // reads as the projection shows it: no hidden TeX,
+                        // which `textContent` would include.
+                        name @ ("h1" | "h2" | "h3" | "h4" | "h5" | "h6")
+                            if element.namespace_uri().as_deref() == Some(XHTML) =>
+                        {
+                            self.headings.push(Heading {
+                                span: Span::new(self.len, self.len),
+                                level: name.as_bytes()[1] - b'0',
+                            });
+                            steps.push(Step::LeaveHeading(self.headings.len() - 1));
+                            push_children(&mut steps, element);
+                        }
                         _ => push_children(&mut steps, element),
                     }
                 }
                 _ => {}
             }
         }
+        self.headings.retain(|heading| !heading.span.is_empty());
     }
 
     fn text(&mut self, text: &Text) {

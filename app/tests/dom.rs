@@ -510,3 +510,39 @@ async fn the_specification_s_quote_comes_out_of_the_fixture() {
         Some(". This follows from the bias–var")
     );
 }
+
+// ------------------------------------------------------------------- outline
+
+#[wasm_bindgen_test]
+fn headings_are_recorded_with_their_level_and_span() {
+    let document = parse(
+        r#"<h1>Title</h1><p>intro</p><h2>Rate <math><semantics><mi>n</mi><annotation encoding="application/x-tex">n</annotation></semantics></math></h2><p>body</p><h3></h3>"#,
+    );
+    let page = Page::read(&document).unwrap();
+    let outline = page.outline();
+    // The empty <h3> has nothing to group under, and is not recorded.
+    let headings: Vec<(u8, &str)> = outline
+        .headings
+        .iter()
+        .map(|h| (h.level, page.projection.get(h.span).unwrap()))
+        .collect();
+    // The heading's text is what the projection reads: no hidden TeX.
+    assert_eq!(headings, [(1, "Title"), (2, "Rate n")]);
+    // The outline carries the formulas too, with their TeX.
+    assert_eq!(outline.formulas.len(), 1);
+    assert_eq!(outline.formulas[0].tex.as_deref(), Some("n"));
+    assert_eq!(outline.heading_before(12).map(|h| h.level), Some(2));
+}
+
+#[wasm_bindgen_test]
+async fn a_span_measures_one_box_per_line() {
+    let f =
+        Fixture::body("<p style='font: 20px monospace; width: 6ch; margin: 0'>aaaa bbbb</p>").await;
+    let page = f.page();
+    // "aaaa bbbb" wraps after the space: two lines.
+    let rects = page.rects(&f.document, Span::new(0, 9));
+    assert_eq!(rects.len(), 2, "{rects:?}");
+    assert!(rects[1].top >= rects[0].bottom - 1.0);
+    // A collapsed span still has a place.
+    assert_eq!(page.rects(&f.document, Span::new(2, 2)).len(), 1);
+}

@@ -1,0 +1,177 @@
+//! Who is annotating, and whether the page's scripts may run.
+//!
+//! Kept in `localStorage`, so they last across visits in this browser and go
+//! nowhere else. Every read and write may fail (private windows, storage
+//! turned off), and failing only means the settings are not remembered.
+
+use html_annotator::Agent;
+use leptos::prelude::*;
+
+use super::Ui;
+
+const NAME: &str = "html-annotator/name";
+const IRI: &str = "html-annotator/iri";
+const ID: &str = "html-annotator/id";
+const SCRIPTS: &str = "html-annotator/run-scripts";
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Settings {
+    /// "Your name". Empty leaves `creator` out, which the REC permits.
+    pub name: String,
+    /// An IRI the reader gives for themselves, such as an ORCID.
+    pub iri: String,
+    /// A `urn:uuid` made once per browser profile, the creator's `id` when no
+    /// IRI is given: the REC says an Agent SHOULD have one.
+    pub uuid: String,
+    /// Let the page's scripts run, for tabsets and the like. Off by default:
+    /// with scripts on, the page can reach this app.
+    pub run_scripts: bool,
+}
+
+impl Settings {
+    pub fn load() -> Settings {
+        let mut settings = Settings {
+            name: read(NAME).unwrap_or_default(),
+            iri: read(IRI).unwrap_or_default(),
+            uuid: read(ID).unwrap_or_default(),
+            run_scripts: read(SCRIPTS).as_deref() == Some("true"),
+        };
+        if settings.uuid.is_empty() {
+            settings.uuid = super::uuid();
+            write(ID, &settings.uuid);
+        }
+        settings
+    }
+
+    fn store(&self) {
+        write(NAME, &self.name);
+        write(IRI, &self.iri);
+        write(SCRIPTS, if self.run_scripts { "true" } else { "false" });
+    }
+
+    /// The `creator` of what is annotated now, or `None` without a name.
+    pub fn creator(&self) -> Option<Agent> {
+        let name = self.name.trim();
+        (!name.is_empty()).then(|| Agent::person(self.id(), name.to_string()))
+    }
+
+    /// The reader's IRI if they gave a usable one, else the generated one.
+    pub fn id(&self) -> String {
+        iri(&self.iri).unwrap_or_else(|| self.uuid.clone())
+    }
+}
+
+/// `text` as an IRI: an ORCID iD as `https://orcid.org/…`, anything else
+/// only if it parses as an absolute URL.
+pub fn iri(text: &str) -> Option<String> {
+    let text = text.trim();
+    let orcid = text.len() == 19
+        && text.char_indices().all(|(i, c)| match i {
+            4 | 9 | 14 => c == '-',
+            18 => c.is_ascii_digit() || c == 'X',
+            _ => c.is_ascii_digit(),
+        });
+    if orcid {
+        return Some(format!("https://orcid.org/{text}"));
+    }
+    web_sys::Url::new(text).ok().map(|_| text.to_string())
+}
+
+fn storage() -> Option<web_sys::Storage> {
+    web_sys::window()?.local_storage().ok()?
+}
+
+fn read(key: &str) -> Option<String> {
+    storage()?.get_item(key).ok()?
+}
+
+fn write(key: &str, value: &str) {
+    if let Some(storage) = storage() {
+        let _ = storage.set_item(key, value);
+    }
+}
+
+#[component]
+pub fn SettingsMenu() -> impl IntoView {
+    let ui = expect_context::<Ui>();
+    let update = move |change: &dyn Fn(&mut Settings)| {
+        ui.settings.update(|settings| {
+            change(settings);
+            settings.store();
+        });
+    };
+    view! {
+        <details class="settings">
+            <summary>
+                {move || {
+                    ui.settings
+                        .with(|s| {
+                            let name = s.name.trim();
+                            if name.is_empty() { "Anonymous".to_string() } else { name.to_string() }
+                        })
+                }}
+            </summary>
+            <div class="panel">
+                <label>
+                    "Your name"
+                    <input
+                        type="text"
+                        name="name"
+                        autocomplete="name"
+                        prop:value=move || ui.settings.with(|s| s.name.clone())
+                        on:change=move |ev| {
+                            let value = event_target_value(&ev);
+                            update(&move |s| s.name = value.clone());
+                        }
+                    />
+                </label>
+                <p class="hint">"Left empty, your annotations carry no creator."</p>
+                <label>
+                    "Your identifier"
+                    <input
+                        type="text"
+                        name="iri"
+                        placeholder=move || ui.settings.with(|s| s.uuid.clone())
+                        prop:value=move || ui.settings.with(|s| s.iri.clone())
+                        on:change=move |ev| {
+                            let value = event_target_value(&ev);
+                            update(&move |s| s.iri = value.clone());
+                        }
+                    />
+                </label>
+                <p class="hint">
+                    {move || {
+                        ui.settings
+                            .with(|s| {
+                                if s.iri.trim().is_empty() {
+                                    "An ORCID iD or any IRI. Without one, the id above, made for this browser."
+                                        .to_string()
+                                } else if iri(&s.iri).is_some() {
+                                    format!("Annotations name you as {}.", s.id())
+                                } else {
+                                    "Not an IRI; the id made for this browser is used instead."
+                                        .to_string()
+                                }
+                            })
+                    }}
+                </p>
+                <label class="check">
+                    <input
+                        type="checkbox"
+                        name="scripts"
+                        prop:checked=move || ui.settings.with(|s| s.run_scripts)
+                        on:change=move |ev| {
+                            let checked = event_target_checked(&ev);
+                            update(&move |s| s.run_scripts = checked);
+                        }
+                    />
+                    "Run the page's scripts"
+                </label>
+                <p class="hint warn">
+                    "For tabsets and other interactive parts. Only for files you trust: "
+                    "with scripts on, the page can reach this app."
+                </p>
+            </div>
+        </details>
+    }
+}

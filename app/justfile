@@ -24,19 +24,21 @@ check:
 	cargo fmt --check
 	cargo clippy --target wasm32-unknown-unknown --all-targets -- -D warnings
 
-# The DOM layer's tests, headless in Firefox and then Chrome
+# The browser tests, the DOM layer's and the interface's, headless in Firefox
+# and then Chrome
 #
 # Needs geckodriver and chromedriver on PATH. Without them, `just test-here`.
 test:
-	GECKODRIVER=geckodriver cargo test --target wasm32-unknown-unknown --test dom
-	CHROMEDRIVER=chromedriver cargo test --target wasm32-unknown-unknown --test dom
+	GECKODRIVER=geckodriver cargo test --target wasm32-unknown-unknown --test dom --test ui
+	CHROMEDRIVER=chromedriver cargo test --target wasm32-unknown-unknown --test dom --test ui
 
-# The DOM layer's tests, served at http://127.0.0.1:8000 for any browser to run
+# One browser suite, `dom` or `ui`, served at http://127.0.0.1:8000 for any
+# browser to run
 #
 # Open the address, read the result, stop with Ctrl-C. Also how a browser
 # without a WebDriver gets tested.
-test-here:
-	NO_HEADLESS=1 WASM_BINDGEN_TEST_ADDRESS=127.0.0.1:8000 cargo test --target wasm32-unknown-unknown --test dom
+test-here suite="ui":
+	NO_HEADLESS=1 WASM_BINDGEN_TEST_ADDRESS=127.0.0.1:8000 cargo test --target wasm32-unknown-unknown --test {{suite}}
 
 clean:
 	cargo clean

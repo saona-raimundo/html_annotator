@@ -1,0 +1,773 @@
+//! The interface: open a document, select to comment, click to read, edit
+//! and delete, and a sidebar listing it all. F1 to F4 of the specification.
+//!
+//! The W3C annotations are the state. [`Ui::annotations`] holds them exactly
+//! as they will be exported, and everything on screen is derived from them
+//! and from what the DOM layer read out of the frame. Nothing here touches the
+//! document except through [`crate::dom`].
+
+mod overlays;
+mod settings;
+mod sidebar;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use html_annotator::{
+    Annotation, Identity, Math, Outline, Placed, Projection, Span, Unanchored, ni, place, select,
+    timestamp,
+};
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen_futures::JsFuture;
+use web_sys::{Document, HtmlIFrameElement, Window};
+
+use crate::dom::{self, Layer, Listener, Page, Painter, Rect};
+pub use settings::Settings;
+
+/// The bundled sample: the Quarto fixture of the test corpus.
+const SAMPLE: &str = "samples/quarto-1.8.27.html";
+
+/// How long an annotation picked in the sidebar stays in focus.
+const FLASH: Duration = Duration::from_millis(1200);
+
+/// Start the app on `<body>`.
+pub fn start() {
+    console_error_panic_hook::set_once();
+    mount_to_body(|| view! { <App /> });
+}
+
+/// A document as it was read from disk.
+#[derive(Clone)]
+struct Opened {
+    name: String,
+    /// What the frame shows, decoded as UTF-8.
+    html: Arc<str>,
+    /// `ni:` hash of the bytes.
+    hash: String,
+    /// The file's last modification, as an `xsd:dateTime`.
+    modified: Option<String>,
+}
+
+/// What the DOM layer read from the frame once it loaded.
+#[derive(Clone)]
+struct Reading {
+    projection: Arc<Projection>,
+    outline: Arc<Outline>,
+    identity: Identity,
+    /// `target.source` of new annotations: the canonical URL if the document
+    /// declares one, its hash otherwise.
+    source: String,
+    title: String,
+}
+
+/// One annotation, as the sidebar and the popover show it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct View {
+    pub id: String,
+    /// Empty when unanchored; more than one when the quote is ambiguous.
+    pub spans: Vec<Span>,
+    pub unanchored: Option<Unanchored>,
+    /// The nearest heading before it, as it reads.
+    pub heading: Option<String>,
+    /// The quoted text as it reads, formulas as rendered.
+    pub excerpt: String,
+    pub comment: Option<String>,
+    pub creator: Option<String>,
+    /// UTC date of its last change.
+    pub date: Option<String>,
+    /// Made on another version of the document, and found by its quote.
+    pub other_version: bool,
+}
+
+impl View {
+    fn of(placed: &Placed, reading: &Reading) -> View {
+        let annotation = placed.annotation;
+        let spans = placed.anchoring.spans().to_vec();
+        let excerpt = match spans.first() {
+            Some(&span) => reading
+                .outline
+                .text(&reading.projection, span, Math::Rendered),
+            // Nothing to read in this document: say what it quoted.
+            None => annotation
+                .specific_targets()
+                .find_map(|target| target.quote())
+                .map(|quote| quote.exact.split_whitespace().collect::<Vec<_>>().join(" "))
+                .unwrap_or_default(),
+        };
+        View {
+            id: annotation.id.clone(),
+            unanchored: match placed.anchoring {
+                html_annotator::Anchoring::Unanchored(why) => Some(why),
+                html_annotator::Anchoring::Anchored { .. } => None,
+            },
+            heading: placed.heading.map(|heading| {
+                reading
+                    .outline
+                    .text(&reading.projection, heading, Math::Rendered)
+            }),
+            excerpt,
+            comment: annotation.comment().map(str::to_string),
+            creator: annotation.creator_name().map(str::to_string),
+            date: annotation.last_change().and_then(html_annotator::date),
+            other_version: !placed.on_this_document,
+            spans,
+        }
+    }
+}
+
+/// What floats over the document. One at a time.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Overlay {
+    None,
+    /// Text was selected: offer to comment on it or highlight it.
+    Menu(Span),
+    /// The annotations under a click.
+    Popover {
+        at: Span,
+        ids: Vec<String>,
+    },
+    /// Writing a comment.
+    Editor(Editing),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Editing {
+    /// A comment on this span, which becomes an annotation when saved.
+    New(Span),
+    /// The comment of the annotation with this id.
+    Existing(String),
+}
+
+/// The loaded frame, as the DOM layer sees it.
+///
+/// Text nodes and listeners are JavaScript objects and not `Send`, so this
+/// lives in local storage rather than a signal.
+struct Frame {
+    window: Window,
+    document: Document,
+    page: Page,
+    painter: Painter,
+    /// Held for their `Drop`, which removes them along with the document.
+    _listeners: Vec<Listener>,
+}
+
+/// The interface's state, shared with its components as a context.
+#[derive(Clone, Copy)]
+pub struct Ui {
+    pub annotations: RwSignal<Vec<Annotation>>,
+    opened: RwSignal<Option<Opened>>,
+    reading: RwSignal<Option<Reading>>,
+    pub views: Memo<Vec<View>>,
+    pub overlay: RwSignal<Overlay>,
+    /// The text of the open editor.
+    pub draft: RwSignal<String>,
+    pub settings: RwSignal<Settings>,
+    /// Bumped when the frame scrolls or resizes, so that overlays measure
+    /// again.
+    pub tick: RwSignal<u64>,
+    /// What was picked in the sidebar, in focus for a moment.
+    flash: RwSignal<Vec<Span>>,
+    flashes: StoredValue<u64>,
+    /// The annotation whose Delete was pressed once, waiting for a second
+    /// press.
+    pub confirming: RwSignal<Option<String>>,
+    pub notice: RwSignal<Option<String>>,
+    frame: StoredValue<Option<Frame>, LocalStorage>,
+}
+
+impl Ui {
+    fn new() -> Ui {
+        let annotations = RwSignal::new(Vec::<Annotation>::new());
+        let reading = RwSignal::new(None::<Reading>);
+        let views = Memo::new(move |_| {
+            reading.with(|reading| match reading {
+                None => Vec::new(),
+                Some(r) => annotations.with(|annotations| {
+                    place(annotations, &r.projection, &r.outline, &r.identity)
+                        .iter()
+                        .map(|placed| View::of(placed, r))
+                        .collect()
+                }),
+            })
+        });
+        Ui {
+            annotations,
+            opened: RwSignal::new(None),
+            reading,
+            views,
+            overlay: RwSignal::new(Overlay::None),
+            draft: RwSignal::new(String::new()),
+            settings: RwSignal::new(Settings::load()),
+            tick: RwSignal::new(0),
+            flash: RwSignal::new(Vec::new()),
+            flashes: StoredValue::new(0),
+            confirming: RwSignal::new(None),
+            notice: RwSignal::new(None),
+            frame: StoredValue::new_local(None),
+        }
+    }
+
+    pub fn view(&self, id: &str) -> Option<View> {
+        self.views
+            .with_untracked(|views| views.iter().find(|view| view.id == id).cloned())
+    }
+
+    /// Every span of the annotations with these ids.
+    fn spans_of(&self, ids: &[String]) -> Vec<Span> {
+        self.views.with(|views| {
+            views
+                .iter()
+                .filter(|view| ids.contains(&view.id))
+                .flat_map(|view| view.spans.iter().copied())
+                .collect()
+        })
+    }
+
+    /// The quoted text of `span`, as it reads.
+    pub fn text(&self, span: Span) -> String {
+        self.reading.with_untracked(|reading| {
+            reading
+                .as_ref()
+                .map(|r| r.outline.text(&r.projection, span, Math::Rendered))
+                .unwrap_or_default()
+        })
+    }
+
+    /// The boxes `span` occupies in the frame's viewport.
+    pub fn rects(&self, span: Span) -> Vec<Rect> {
+        self.frame.with_value(|frame| {
+            frame
+                .as_ref()
+                .map(|f| f.page.rects(&f.document, span))
+                .unwrap_or_default()
+        })
+    }
+
+    /// Width and height of the frame's viewport.
+    pub fn viewport(&self) -> (f64, f64) {
+        self.frame.with_value(|frame| {
+            let size = |value: Result<JsValue, JsValue>| value.ok().and_then(|v| v.as_f64());
+            frame
+                .as_ref()
+                .and_then(|f| {
+                    Some((
+                        size(f.window.inner_width())?,
+                        size(f.window.inner_height())?,
+                    ))
+                })
+                .unwrap_or((800.0, 600.0))
+        })
+    }
+
+    // ------------------------------------------------------------ documents
+
+    /// Show `bytes` in the frame, forgetting the document shown before.
+    pub fn open(&self, name: String, bytes: Vec<u8>, modified: Option<String>) {
+        self.notice.set(None);
+        self.overlay.set(Overlay::None);
+        self.frame.set_value(None);
+        self.reading.set(None);
+        self.annotations.set(Vec::new());
+        self.opened.set(Some(Opened {
+            name,
+            hash: ni::sha256(&bytes),
+            html: Arc::from(String::from_utf8_lossy(&bytes).into_owned()),
+            modified,
+        }));
+    }
+
+    fn open_file(&self, file: web_sys::File) {
+        let ui = *self;
+        spawn_local(async move {
+            let name = file.name();
+            let modified = timestamp(file.last_modified() as i64);
+            match JsFuture::from(file.array_buffer()).await {
+                Ok(buffer) => ui.open(name, js_sys::Uint8Array::new(&buffer).to_vec(), modified),
+                Err(_) => ui.notice.set(Some(format!("Could not read {name}."))),
+            }
+        });
+    }
+
+    fn open_sample(&self) {
+        let ui = *self;
+        spawn_local(async move {
+            match fetch_bytes(SAMPLE).await {
+                Ok(bytes) => {
+                    let name = SAMPLE.rsplit('/').next().unwrap_or(SAMPLE).to_string();
+                    ui.open(name, bytes, None);
+                }
+                Err(e) => ui.notice.set(Some(e)),
+            }
+        });
+    }
+
+    /// The frame has loaded: read it, and start listening to it.
+    fn loaded(&self, iframe: &HtmlIFrameElement) {
+        let (Some(document), Some(window)) = (iframe.content_document(), iframe.content_window())
+        else {
+            return;
+        };
+        let Some(opened) = self.opened.get_untracked() else {
+            return;
+        };
+        let Some(page) = Page::read(&document) else {
+            self.notice
+                .set(Some("This document has no body to annotate.".to_string()));
+            return;
+        };
+        let painter = match Painter::install(&window, &document) {
+            Ok(painter) => painter,
+            Err(e) => {
+                self.notice.set(Some(message(&e)));
+                return;
+            }
+        };
+        let canonical = dom::canonical_url(&document);
+        let mut iris = vec![opened.hash.clone()];
+        iris.extend(canonical.clone());
+        let reading = Reading {
+            projection: page.projection.clone(),
+            outline: Arc::new(page.outline()),
+            identity: Identity {
+                iris,
+                modified: opened.modified.clone(),
+            },
+            source: canonical.unwrap_or_else(|| opened.hash.clone()),
+            title: document.title(),
+        };
+
+        let ui = *self;
+        let listeners = [
+            Listener::new(&document, "pointerup", move |event| {
+                let pointer: &web_sys::MouseEvent = event.unchecked_ref();
+                ui.pointer(f64::from(pointer.client_x()), f64::from(pointer.client_y()));
+            }),
+            Listener::new(&document, "keyup", move |event| {
+                let key: &web_sys::KeyboardEvent = event.unchecked_ref();
+                if key.key() == "Escape" {
+                    ui.dismiss();
+                } else {
+                    ui.keys();
+                }
+            }),
+            Listener::new(&document, "scroll", move |_| ui.tick.update(|t| *t += 1)),
+            Listener::new(&window, "resize", move |_| ui.tick.update(|t| *t += 1)),
+        ]
+        .into_iter()
+        .filter_map(Result::ok)
+        .collect();
+
+        self.frame.set_value(Some(Frame {
+            window,
+            document,
+            page,
+            painter,
+            _listeners: listeners,
+        }));
+        self.reading.set(Some(reading));
+    }
+
+    /// The title the document gives itself, for exports.
+    pub fn title(&self) -> Option<String> {
+        self.reading
+            .with_untracked(|reading| reading.as_ref().map(|r| r.title.clone()))
+    }
+
+    // --------------------------------------------------------------- events
+
+    /// The frame's current selection, widened as quotes are.
+    fn selection(&self) -> Option<Span> {
+        self.frame.with_value(|frame| {
+            frame
+                .as_ref()
+                .and_then(|f| f.page.selection(&f.window, &f.document))
+        })
+    }
+
+    /// A pointer was released in the frame: after a selection, offer the
+    /// menu; on highlights, open the popover; elsewhere, close what is open.
+    fn pointer(&self, x: f64, y: f64) {
+        if let Some(span) = self.selection() {
+            self.overlay.set(Overlay::Menu(span));
+            return;
+        }
+        let at = self
+            .frame
+            .with_value(|frame| frame.as_ref().and_then(|f| f.page.hit(&f.document, x, y)));
+        let ids: Vec<String> = match at {
+            Some(at) => self.views.with_untracked(|views| {
+                views
+                    .iter()
+                    .filter(|view| view.spans.iter().any(|span| span.overlaps(at)))
+                    .map(|view| view.id.clone())
+                    .collect()
+            }),
+            None => Vec::new(),
+        };
+        match at {
+            Some(at) if !ids.is_empty() => {
+                self.confirming.set(None);
+                self.overlay.set(Overlay::Popover { at, ids });
+            }
+            _ => self.dismiss(),
+        }
+    }
+
+    /// A key was released in the frame, perhaps extending a selection.
+    fn keys(&self) {
+        match self.selection() {
+            Some(span) => self.overlay.set(Overlay::Menu(span)),
+            None => {
+                if matches!(self.overlay.get_untracked(), Overlay::Menu(_)) {
+                    self.overlay.set(Overlay::None);
+                }
+            }
+        }
+    }
+
+    /// Close a menu or a popover. An editor stays: it holds a draft.
+    pub fn dismiss(&self) {
+        self.confirming.set(None);
+        if !matches!(self.overlay.get_untracked(), Overlay::Editor(_)) {
+            self.overlay.set(Overlay::None);
+        }
+    }
+
+    // -------------------------------------------------------------- actions
+
+    /// Open the editor for a new comment on `span`.
+    pub fn comment(&self, span: Span) {
+        self.draft.set(String::new());
+        self.overlay.set(Overlay::Editor(Editing::New(span)));
+    }
+
+    /// Open the editor on the comment of annotation `id`.
+    pub fn edit(&self, id: &str) {
+        let comment = self.annotations.with_untracked(|annotations| {
+            annotations
+                .iter()
+                .find(|a| a.id == id)
+                .and_then(|a| a.comment())
+                .map(str::to_string)
+        });
+        self.draft.set(comment.unwrap_or_default());
+        self.confirming.set(None);
+        self.overlay
+            .set(Overlay::Editor(Editing::Existing(id.to_string())));
+    }
+
+    /// Save what the editor holds.
+    pub fn save(&self) {
+        let draft = self.draft.get_untracked();
+        match self.overlay.get_untracked() {
+            Overlay::Editor(Editing::New(span)) => self.create(span, &draft),
+            Overlay::Editor(Editing::Existing(id)) => {
+                let now = now();
+                self.annotations.update(|annotations| {
+                    if let Some(annotation) = annotations.iter_mut().find(|a| a.id == id) {
+                        annotation.set_comment(&draft, now);
+                    }
+                });
+                self.overlay.set(Overlay::None);
+            }
+            Overlay::None | Overlay::Menu(_) | Overlay::Popover { .. } => {}
+        }
+    }
+
+    /// Annotate `span` with `comment`; an empty one makes a plain highlight.
+    pub fn create(&self, span: Span, comment: &str) {
+        let Some(reading) = self.reading.get_untracked() else {
+            return;
+        };
+        let Some(selection) = select(&reading.projection, span) else {
+            return;
+        };
+        let target =
+            selection.into_target(reading.source.clone(), reading.identity.modified.clone());
+        let creator = self.settings.with_untracked(Settings::creator);
+        let annotation = Annotation::new(uuid(), now(), creator, target, comment);
+        self.annotations
+            .update(|annotations| annotations.push(annotation));
+        self.frame.with_value(|frame| {
+            if let Some(Ok(Some(selection))) = frame.as_ref().map(|f| f.window.get_selection()) {
+                let _ = selection.remove_all_ranges();
+            }
+        });
+        self.overlay.set(Overlay::None);
+    }
+
+    /// Delete on the second press; the first only asks.
+    pub fn press_delete(&self, id: &str) {
+        if self.confirming.get_untracked().as_deref() == Some(id) {
+            self.delete(id);
+        } else {
+            self.confirming.set(Some(id.to_string()));
+        }
+    }
+
+    pub fn delete(&self, id: &str) {
+        self.annotations
+            .update(|annotations| annotations.retain(|a| a.id != id));
+        self.confirming.set(None);
+        self.overlay.update(|overlay| match overlay {
+            Overlay::Popover { ids, .. } => {
+                ids.retain(|known| known != id);
+                if ids.is_empty() {
+                    *overlay = Overlay::None;
+                }
+            }
+            Overlay::Editor(Editing::Existing(editing)) if editing == id => {
+                *overlay = Overlay::None
+            }
+            _ => {}
+        });
+    }
+
+    /// Bring annotation `id` into view and put it in focus for a moment.
+    pub fn reveal(&self, id: &str) {
+        let spans = self.spans_of(&[id.to_string()]);
+        let Some(&first) = spans.first() else {
+            return;
+        };
+        self.frame.with_value(|frame| {
+            if let Some(f) = frame {
+                f.page.scroll_to(&f.document, first);
+            }
+        });
+        let generation = self.flashes.get_value() + 1;
+        self.flashes.set_value(generation);
+        self.flash.set(spans);
+        let ui = *self;
+        set_timeout(
+            move || {
+                if ui.flashes.get_value() == generation {
+                    ui.flash.set(Vec::new());
+                }
+            },
+            FLASH,
+        );
+    }
+
+    fn paint(&self, layer: Layer, spans: &[Span]) {
+        let result = self.frame.with_value(|frame| {
+            frame
+                .as_ref()
+                .map(|f| f.painter.paint(&f.page, layer, spans))
+        });
+        if let Some(Err(e)) = result {
+            self.notice.set(Some(message(&e)));
+        }
+    }
+}
+
+#[component]
+pub fn App() -> impl IntoView {
+    let ui = Ui::new();
+    provide_context(ui);
+
+    // Every anchored annotation is painted.
+    Effect::new(move |_| {
+        let spans: Vec<Span> = ui
+            .views
+            .with(|views| views.iter().flat_map(|view| view.spans.clone()).collect());
+        ui.paint(Layer::Annotations, &spans);
+    });
+    // In focus: what the popover lists, and what was just picked.
+    Effect::new(move |_| {
+        let mut spans = ui.flash.get();
+        if let Overlay::Popover { ids, .. } = ui.overlay.get() {
+            spans.extend(ui.spans_of(&ids));
+        }
+        ui.paint(Layer::Focus, &spans);
+    });
+
+    let iframe = NodeRef::<leptos::html::Iframe>::new();
+    let run_scripts = Memo::new(move |_| ui.settings.with(|s| s.run_scripts));
+    // A sandbox applies from the frame's next navigation, and Leptos updates
+    // the frame in place rather than making a new one, leaving `srcdoc`
+    // alone since it did not change. So when the setting changes, set the
+    // sandbox and then `srcdoc` again: setting it, even to the same value,
+    // navigates the frame, which reloads under the new sandbox.
+    Effect::new(move |previous: Option<bool>| {
+        let now = run_scripts.get();
+        if previous.is_some_and(|before| before != now)
+            && let (Some(element), Some(opened)) =
+                (iframe.get_untracked(), ui.opened.get_untracked())
+        {
+            let _ = element.set_attribute("sandbox", sandbox(now));
+            let _ = element.set_attribute("srcdoc", &opened.html);
+        }
+        now
+    });
+    let open_input = move |ev: leptos::ev::Event| {
+        let input: web_sys::HtmlInputElement = event_target(&ev);
+        if let Some(file) = input.files().and_then(|files| files.get(0)) {
+            ui.open_file(file);
+        }
+        // Picking the same file again must still be a change.
+        input.set_value("");
+    };
+
+    view! {
+        <header class="bar">
+            <h1>"HTML annotator"</h1>
+            <label class="button">
+                "Open…"
+                <input
+                    type="file"
+                    class="hidden"
+                    accept=".html,.htm,text/html"
+                    on:change=open_input
+                />
+            </label>
+            <button on:click=move |_| ui.open_sample()>"Sample"</button>
+            <span class="document">
+                {move || ui.opened.with(|opened| opened.as_ref().map(|o| o.name.clone()))}
+            </span>
+            <span class="spacer"></span>
+            <settings::SettingsMenu />
+        </header>
+        {move || {
+            ui.notice
+                .get()
+                .map(|notice| {
+                    view! {
+                        <p class="notice" role="status">
+                            {notice}
+                            " "
+                            <button on:click=move |_| ui.notice.set(None)>"Dismiss"</button>
+                        </p>
+                    }
+                })
+        }}
+        <main>
+            <div
+                class="stage"
+                on:dragover=move |ev| ev.prevent_default()
+                on:drop=move |ev| {
+                    ev.prevent_default();
+                    if let Some(file) = ev
+                        .data_transfer()
+                        .and_then(|dt| dt.files())
+                        .and_then(|files| files.get(0))
+                    {
+                        ui.open_file(file);
+                    }
+                }
+            >
+                {move || match ui.opened.get() {
+                    None => view! { <Welcome /> }.into_any(),
+                    Some(opened) => {
+                        view! {
+                            <iframe
+                                title=opened.name
+                                sandbox=sandbox(run_scripts.get_untracked())
+                                srcdoc=opened.html.to_string()
+                                node_ref=iframe
+                                on:load=move |_| {
+                                    if let Some(element) = iframe.get_untracked() {
+                                        ui.loaded(&element);
+                                    }
+                                }
+                            ></iframe>
+                        }
+                            .into_any()
+                    }
+                }}
+                <overlays::Overlays />
+            </div>
+            <sidebar::Sidebar />
+        </main>
+    }
+}
+
+#[component]
+fn Welcome() -> impl IntoView {
+    let ui = expect_context::<Ui>();
+    view! {
+        <div class="welcome">
+            <h2>"Annotate an HTML document"</h2>
+            <p>
+                "Drop an HTML file here, or open one: a Quarto report a collaborator sent, a saved web page. "
+                "Select text to comment on it; click a highlight to read, edit or delete."
+            </p>
+            <p>
+                "The document is shown with its scripts off, and nothing leaves this page: "
+                "there is no server and no account."
+            </p>
+            <p>
+                <button on:click=move |_| ui.open_sample()>"Open the sample"</button>
+            </p>
+        </div>
+    }
+}
+
+/// The frame's sandbox: scripts off unless the reader asked for them.
+///
+/// `allow-same-origin` always, so that this app can read and paint the
+/// document. With `allow-scripts` as well, the page's scripts could reach the
+/// app, which is why the setting is off by default and says so.
+fn sandbox(run_scripts: bool) -> &'static str {
+    if run_scripts {
+        "allow-same-origin allow-scripts"
+    } else {
+        "allow-same-origin"
+    }
+}
+
+/// Now, as an `xsd:dateTime`.
+fn now() -> String {
+    timestamp(js_sys::Date::now() as i64).unwrap_or_default()
+}
+
+/// A fresh `urn:uuid`, version 4.
+///
+/// From `crypto.getRandomValues` rather than `crypto.randomUUID`, which
+/// browsers only offer on secure origins: served over plain HTTP from another
+/// machine, the app would otherwise be unable to make an annotation.
+fn uuid() -> String {
+    let mut bytes = [0u8; 16];
+    if let Some(crypto) = web_sys::window().and_then(|window| window.crypto().ok()) {
+        let _ = crypto.get_random_values_with_u8_array(&mut bytes);
+    }
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    format!(
+        "urn:uuid:{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    )
+}
+
+/// What a JavaScript error says, for a notice.
+fn message(error: &JsValue) -> String {
+    error
+        .as_string()
+        .or_else(|| {
+            js_sys::Reflect::get(error, &JsValue::from_str("message"))
+                .ok()
+                .and_then(|m| m.as_string())
+        })
+        .unwrap_or_else(|| format!("{error:?}"))
+}
+
+async fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
+    let window = web_sys::window().ok_or("no window")?;
+    let response = JsFuture::from(window.fetch_with_str(url))
+        .await
+        .map_err(|_| format!("Could not fetch {url}."))?
+        .unchecked_into::<web_sys::Response>();
+    if !response.ok() {
+        return Err(format!("Could not fetch {url}: {}.", response.status()));
+    }
+    let buffer = JsFuture::from(response.array_buffer().map_err(|_| "no body")?)
+        .await
+        .map_err(|_| "Could not read the response.")?;
+    Ok(js_sys::Uint8Array::new(&buffer).to_vec())
+}

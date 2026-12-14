@@ -29,7 +29,12 @@ The design is in [Specification and plan.md](Specification%20and%20plan.md).
   the math fallback, hit-testing, scrolling. 24 tests in `app/tests/dom.rs`
   pass in Chromium and Firefox; its decisions are in
   [app/README.md](app/README.md#the-dom-layers-decisions).
-- Next: phase 3, the interface.
+- **Phase 3, the interface: done.** Open a file (F1), select to comment or
+  highlight (F2), click a highlight to read, edit or delete (F3), and a
+  sidebar in document order with an *Unanchored* group (F4); a name and IRI
+  for `creator`, and an opt-in for page scripts. `app/tests/ui.rs` drives it
+  whole in Firefox and Chrome.
+- Next: phase 4, import and export.
 
 ## Layout
 
@@ -41,10 +46,13 @@ The design is in [Specification and plan.md](Specification%20and%20plan.md).
     snapping and whitespace folding.
   - `select.rs` and `anchor.rs`: a span to selectors, and selectors back to
     spans, in the specification's anchoring order.
+  - `outline.rs` and `place.rs`: headings and formulas, and every annotation
+    anchored, in reading order, under its heading.
   - `collection.rs`, `merge.rs`, `ni.rs`, `time.rs`: export and import,
     merging by `id`, `ni:///sha-256;` IRIs, timestamps.
 - `app/`: the web app (Leptos and trunk), a crate and workspace of its own.
-  `src/dom.rs` is the DOM layer, tested in real browsers by `tests/dom.rs`.
+  `src/dom.rs` is the DOM layer and `src/ui/` the interface, tested in real
+  browsers by `tests/dom.rs` and `tests/ui.rs`.
 - `tests/w3c/`: the Recommendation's example annotations, checked by
   `tests/w3c.rs`.
 - `tests/quarto/`: the first fixture family, a Quarto document with MathML and

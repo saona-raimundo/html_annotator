@@ -57,8 +57,8 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --target wasm32-unknown-unknown --all-targets -- -D warnings
 
-  # The DOM layer in real browsers: tests/dom.rs under wasm-bindgen-test,
-  # headless in Firefox and in Chrome. GitHub's Ubuntu image carries both
+  # The DOM layer and the interface in real browsers: tests/dom.rs and
+  # tests/ui.rs under wasm-bindgen-test, headless in Firefox and in Chrome. GitHub's Ubuntu image carries both
   # browsers and their drivers. The runner must be the version of wasm-bindgen
   # in Cargo.lock, or it refuses the test module.
   dom:
@@ -83,6 +83,6 @@ jobs:
       # they are read by the shell: the `env` expression context only holds
       # what the workflow itself sets.
       - name: Firefox
-        run: GECKODRIVER="$GECKOWEBDRIVER/geckodriver" cargo test --locked --target wasm32-unknown-unknown --test dom
+        run: GECKODRIVER="$GECKOWEBDRIVER/geckodriver" cargo test --locked --target wasm32-unknown-unknown --test dom --test ui
       - name: Chrome
-        run: CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver" cargo test --locked --target wasm32-unknown-unknown --test dom
+        run: CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver" cargo test --locked --target wasm32-unknown-unknown --test dom --test ui

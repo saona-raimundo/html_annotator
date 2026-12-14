@@ -36,6 +36,7 @@ version = "0.3"
 features = [
     "CaretPosition",
     "CharacterData",
+    "Crypto",
     "DataTransfer",
     "Document",
     "DomRect",
@@ -51,6 +52,8 @@ features = [
     "HtmlHeadElement",
     "HtmlIFrameElement",
     "HtmlInputElement",
+    "HtmlTextAreaElement",
+    "KeyboardEvent",
     "Location",
     "MouseEvent",
     "Node",
@@ -60,6 +63,7 @@ features = [
     "ScrollIntoViewOptions",
     "ScrollLogicalPosition",
     "Selection",
+    "Storage",
     "Text",
     "Url",
     "Window",
@@ -73,7 +77,14 @@ features = [
 wasm-bindgen-test = "0.3"
 # DOMParser parses with scripting disabled, as the sandboxed frame does, and
 # gives a document without the cost of a frame where no layout is needed.
-web-sys = { version = "0.3", features = ["DomParser", "SupportedType"] }
+web-sys = { version = "0.3", features = [
+    "DataTransferItem",
+    "DataTransferItemList",
+    "DomParser",
+    "EventInit",
+    "MouseEventInit",
+    "SupportedType",
+] }
 
 # Size matters more than compile time for something served over the wire.
 [profile.release]

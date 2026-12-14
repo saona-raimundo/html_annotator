@@ -1,0 +1,198 @@
+//! What floats over the document: the menu after a selection (F2), the
+//! popover over a highlight (F3), and the comment editor.
+//!
+//! They are placed in the frame's viewport coordinates, which are the
+//! stage's: the frame fills the stage from its top-left corner. Each one
+//! measures its span again whenever the frame scrolls or resizes, so it stays
+//! by the text it belongs to.
+
+use html_annotator::Span;
+use leptos::prelude::*;
+
+use super::sidebar::{clip, meta};
+use super::{Editing, Overlay, Ui};
+
+/// Width given to an overlay when keeping it inside the frame.
+const WIDTH: f64 = 340.0;
+
+/// Room needed below a span before an overlay goes above it instead.
+const ROOM: f64 = 240.0;
+
+/// Where an overlay for `span` goes: under its last line, or over its first
+/// when there is no room below. `None` before the frame can measure it.
+fn place(ui: Ui, span: Span) -> Option<(f64, f64, bool)> {
+    ui.tick.track();
+    let rects = ui.rects(span);
+    let (first, last) = (rects.first()?, rects.last()?);
+    let (width, height) = ui.viewport();
+    let left = |x: f64| x.min(width - WIDTH - 8.0).max(8.0);
+    if last.bottom + ROOM <= height || first.top < ROOM {
+        Some((left(last.left), last.bottom + 6.0, false))
+    } else {
+        Some((left(first.left), first.top - 6.0, true))
+    }
+}
+
+/// An overlay's box, placed by `span`, or at the top of the frame without
+/// one (an unanchored annotation has nowhere to point at).
+#[component]
+fn Floating(span: Option<Span>, class: &'static str, children: Children) -> impl IntoView {
+    let ui = expect_context::<Ui>();
+    let position = Memo::new(move |_| span.and_then(|span| place(ui, span)));
+    view! {
+        <div
+            class=format!("overlay {class}")
+            class:above=move || position.get().is_some_and(|(_, _, above)| above)
+            style:left=move || format!("{}px", position.get().map_or(16.0, |(x, _, _)| x))
+            style:top=move || format!("{}px", position.get().map_or(16.0, |(_, y, _)| y))
+        >
+            {children()}
+        </div>
+    }
+}
+
+#[component]
+pub fn Overlays() -> impl IntoView {
+    let ui = expect_context::<Ui>();
+    // Keyed on the kind of overlay only, not on the draft: typing must not
+    // rebuild the editor and lose its caret.
+    move || match ui.overlay.get() {
+        Overlay::None => ().into_any(),
+        Overlay::Menu(span) => view! { <Menu span=span /> }.into_any(),
+        Overlay::Popover { at, ids } => view! { <Popover at=at ids=ids /> }.into_any(),
+        Overlay::Editor(editing) => view! { <Editor editing=editing /> }.into_any(),
+    }
+}
+
+#[component]
+fn Menu(span: Span) -> impl IntoView {
+    let ui = expect_context::<Ui>();
+    view! {
+        <Floating span=Some(span) class="menu">
+            <button class="primary" on:click=move |_| ui.comment(span)>
+                "Comment"
+            </button>
+            <button on:click=move |_| ui.create(span, "")>"Highlight"</button>
+        </Floating>
+    }
+}
+
+#[component]
+fn Popover(at: Span, ids: Vec<String>) -> impl IntoView {
+    let ui = expect_context::<Ui>();
+    let items = ids
+        .into_iter()
+        .filter_map(|id| ui.view(&id))
+        .map(|view| {
+            let edit = {
+                let id = view.id.clone();
+                move |_| ui.edit(&id)
+            };
+            let delete = {
+                let id = view.id.clone();
+                move |_| ui.press_delete(&id)
+            };
+            let confirming = {
+                let id = view.id.clone();
+                move || ui.confirming.with(|c| c.as_deref() == Some(id.as_str()))
+            };
+            let label = confirming.clone();
+            view! {
+                <li>
+                    {match &view.comment {
+                        Some(comment) => {
+                            view! { <p class="comment">{comment.clone()}</p> }.into_any()
+                        }
+                        None => view! { <p class="comment plain">"Highlight"</p> }.into_any(),
+                    }} <p class="meta">{meta(&view)}</p> <p class="actions">
+                        <button on:click=edit>"Edit"</button>
+                        <button on:click=delete class:danger=confirming>
+                            {move || if label() { "Confirm delete" } else { "Delete" }}
+                        </button>
+                    </p>
+                </li>
+            }
+        })
+        .collect_view();
+    view! {
+        <Floating span=Some(at) class="popover">
+            <ol role="dialog" aria-label="Annotations here">
+                {items}
+            </ol>
+        </Floating>
+    }
+}
+
+#[component]
+fn Editor(editing: Editing) -> impl IntoView {
+    let ui = expect_context::<Ui>();
+    let (span, quote, title) = match &editing {
+        Editing::New(span) => (Some(*span), ui.text(*span), "Comment"),
+        Editing::Existing(id) => {
+            let view = ui.view(id);
+            (
+                view.as_ref().and_then(|v| v.spans.first().copied()),
+                view.map(|v| v.excerpt).unwrap_or_default(),
+                "Edit comment",
+            )
+        }
+    };
+    let existing = match &editing {
+        Editing::Existing(id) => Some(id.clone()),
+        Editing::New(_) => None,
+    };
+    let textarea = NodeRef::<leptos::html::Textarea>::new();
+    Effect::new(move |_| {
+        if let Some(element) = textarea.get() {
+            let _ = element.focus();
+        }
+    });
+    let keydown = move |ev: leptos::ev::KeyboardEvent| {
+        if ev.key() == "Enter" && (ev.ctrl_key() || ev.meta_key()) {
+            ev.prevent_default();
+            ui.save();
+        } else if ev.key() == "Escape" {
+            ui.overlay.set(Overlay::None);
+        }
+    };
+    view! {
+        <Floating span=span class="editor">
+            <div role="dialog" aria-label=title>
+                <p class="title">{title}</p>
+                <blockquote>{clip(&quote, 160)}</blockquote>
+                <textarea
+                    node_ref=textarea
+                    rows="4"
+                    aria-label="Comment"
+                    placeholder="Your comment"
+                    prop:value=move || ui.draft.get()
+                    on:input=move |ev| ui.draft.set(event_target_value(&ev))
+                    on:keydown=keydown
+                ></textarea>
+                <p class="actions">
+                    <button class="primary" on:click=move |_| ui.save()>
+                        "Save"
+                    </button>
+                    <button on:click=move |_| ui.overlay.set(Overlay::None)>"Cancel"</button>
+                    {existing
+                        .map(|id| {
+                            let confirming = {
+                                let id = id.clone();
+                                move || ui.confirming.with(|c| c.as_deref() == Some(id.as_str()))
+                            };
+                            let label = confirming.clone();
+                            view! {
+                                <button
+                                    class:danger=confirming
+                                    on:click=move |_| ui.press_delete(&id)
+                                >
+                                    {move || if label() { "Confirm delete" } else { "Delete" }}
+                                </button>
+                            }
+                        })}
+                </p>
+                <p class="hint">"Empty saves a plain highlight. Ctrl+Enter saves."</p>
+            </div>
+        </Floating>
+    }
+}
