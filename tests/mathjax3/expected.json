@@ -2,7 +2,7 @@
   "fixture": "mathjax3",
   "kind": "projection",
   "source": "source.qmd",
-  "provenance": "Rendered from source.qmd by Quarto with html-math-method: mathjax, pinned to MathJax 3.2.2, and minimal, typeset by MathJax in headless Chrome, and saved as the DOM it left (justfile): what a reader sees with the page's scripts on. MathJax 3 draws its glyphs from CSS, so that its formulas show no text, and carries MathML for screen readers, hidden: the projection holds that MathML's token text, \\hat{p} as p followed by ^ and \\sin x as sin, U+2061 FUNCTION APPLICATION, x. It keeps the TeX in its own objects, not in the page: the app reads them while the page's scripts run, but a page saved after they ran has no TeX, and the Markdown export shows the rendered text, as for MathML without TeX.",
+  "provenance": "Rendered from source.qmd by Quarto with html-math-method: mathjax, pinned to MathJax 3.2.2, and minimal, typeset by MathJax in headless Chrome, and saved as the DOM it left (justfile): what a reader sees with the page's scripts on. MathJax 3 draws its glyphs from CSS, so that its formulas show no text, and carries MathML for screen readers, hidden: the projection holds that MathML's token text, \\hat{p} as p followed by ^ and \\sin x as sin, U+2061 FUNCTION APPLICATION, x. It keeps the TeX in its own objects, not in the page: the app reads them while the page's scripts run, but a page saved after they ran has no TeX, and the Markdown export writes TeX made from that hidden MathML instead, as for MathML without TeX, spelt as the MathML says: S_{n} for S_n.",
   "projection": {
     "formulas": 6,
     "tex": 0,
@@ -20,7 +20,7 @@
       "to": "(1",
       "exact": "converges at rate O(1/n)",
       "heading": "Rates",
-      "markdown": "converges at rate O(1/n)",
+      "markdown": "converges at rate $O(1/n)$",
       "notes": "Stops inside an inline formula, which is taken whole."
     },
     {
@@ -29,7 +29,7 @@
       "to": "mean square",
       "exact": "O(1/n) in mean square",
       "heading": "Rates",
-      "markdown": "O(1/n) in mean square",
+      "markdown": "$O(1/n)$ in mean square",
       "notes": "Starts inside a formula, which is taken whole from its start."
     },
     {
@@ -38,7 +38,7 @@
       "to": "small",
       "exact": "and p^ stays close to sin\u2061x while x is small",
       "heading": "Rates",
-      "markdown": "and p^ stays close to sin\u2061x while x is small",
+      "markdown": "and $\\hat{p}$ stays close to $\\sin x$ while $x$ is small",
       "notes": "Three formulas, one with an accent and one with a function name."
     },
     {
@@ -47,8 +47,8 @@
       "to": "∑",
       "exact": "sample is Sn=∑i=1nXi,",
       "heading": "Sums",
-      "markdown": "sample is Sn=∑i=1nXi,",
-      "notes": "Stops inside a display formula; its TeX, which Pandoc writes between newlines, comes out on one line."
+      "markdown": "sample is $$S_{n}=\\sum_{i=1}^{n}X_{i},$$",
+      "notes": "Stops inside a display formula, which is taken whole, and written as TeX made from its MathML."
     }
   ]
 }

@@ -104,13 +104,12 @@ impl<H> Mounted<H> {
     fn frame(&self) -> Option<(Window, Document)> {
         let iframe: HtmlIFrameElement = self.root.query_selector("iframe").ok()??.unchecked_into();
         let document = iframe.content_document()?;
-        // The painter's stylesheet is the last thing installed on load.
-        let ready = document
-            .query_selector("head > style")
-            .ok()
-            .flatten()
-            .and_then(|style| style.text_content())
-            .is_some_and(|css| css.contains("::highlight(html-annotator)"));
+        // The painter's stylesheet is the last thing installed on load, after
+        // whatever styles the document has of its own.
+        let styles = document.query_selector_all("head > style").ok()?;
+        let ready = (0..styles.length())
+            .filter_map(|i| styles.get(i)?.text_content())
+            .any(|css| css.contains("::highlight(html-annotator)"));
         ready.then(|| (iframe.content_window().unwrap(), document))
     }
 
@@ -669,10 +668,10 @@ async fn the_markdown_export_writes_formulas_as_tex() {
         "{text}"
     );
     assert!(text.contains("\n## Convergence\n"), "{text}");
-    // This document's MathML carries no TeX annotation, so the formula keeps
-    // its rendered tokens; the fixture's Quarto output is checked natively.
+    // This document's MathML carries no TeX of its own, so the formula is
+    // written as TeX made from its MathML; the fixtures check Quarto's own.
     assert!(
-        text.contains("\n> the value converges at rate O(1/n)\n"),
+        text.contains("\n> the value converges at rate $O(1/n)$\n"),
         "{text}"
     );
     assert!(text.contains("\nTight? — "), "{text}");
@@ -870,6 +869,43 @@ async fn the_open_document_saved_with_its_annotations_opens_with_them() {
         app.text(".sidebar .entry .comment") == "Edited after opening it again"
     })
     .await;
+    forget_everything();
+}
+
+/// The bundled sample, Quarto's MathML, the document part of a formula was
+/// first selected in.
+const QUARTO: &str = include_str!("../../tests/quarto/producers/quarto-1.8.27.html");
+
+#[wasm_bindgen_test]
+async fn part_of_a_display_formula_is_annotated_and_exported_as_tex() {
+    capture_downloads();
+    let app = mount().await;
+    let (window, document) = app.open("quarto-1.8.27.html", QUARTO).await;
+
+    // The summand of the first formula, 1{X_i = a}, and none of the rest.
+    select_text(&window, &document, "𝟏{X", "=a}");
+    until("the menu", || app.has(".overlay.menu")).await;
+    app.press(".overlay.menu", "Comment");
+    until("the editor", || app.has(".overlay.editor textarea")).await;
+    assert_eq!(app.text(".overlay.editor blockquote"), "𝟏{Xi=a}");
+    app.type_comment("Only the summand.");
+    app.press(".overlay.editor", "Save");
+    until("the entry", || app.count(".sidebar .entry") == 1).await;
+    assert_eq!(app.text(".sidebar .entry blockquote"), "𝟏{Xi=a}");
+
+    // Marked on what it covers, each of 𝟏 { X_i = a } once: not the formula.
+    let formula = document
+        .query_selector("math[display=block]")
+        .unwrap()
+        .unwrap();
+    assert!(!formula.has_attribute("data-html-annotator"));
+    let marked = formula.query_selector_all("[data-html-annotator]").unwrap();
+    assert_eq!(marked.length(), 6);
+
+    // And exported as the TeX of that part alone, inline.
+    app.press(".export", "Markdown (.md)");
+    let (_, text) = last_download().expect("a download");
+    assert!(text.contains("\n> $\\mathbf{1}\\{X_{i}=a\\}$\n"), "{text}");
     forget_everything();
 }
 

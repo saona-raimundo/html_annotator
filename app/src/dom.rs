@@ -21,6 +21,7 @@
 
 use std::sync::Arc;
 
+use html_annotator::mathml::{self, ATTRIBUTES};
 use html_annotator::{Heading, Outline, Projection, Span};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
@@ -41,8 +42,8 @@ pub struct Page {
     pieces: Vec<Piece>,
     /// Every outermost formula with projected text, in document order.
     formulas: Vec<Formula>,
-    /// Every `<h1>` to `<h6>` with text, in document order.
-    headings: Vec<Heading>,
+    /// The headings and formulas as the core reads them.
+    outline: Outline,
 }
 
 /// A box of the frame's viewport, in CSS pixels.
@@ -68,12 +69,15 @@ struct Piece {
 /// A formula: native MathML, KaTeX's or MathJax's rendering of TeX, or TeX
 /// that no script rendered.
 ///
-/// Atomic: a selection never holds part of one. Highlighted whole, by an
-/// attribute on the element rather than a highlight range, because browsers
-/// do not paint `::highlight()` on stretchy operators (see
-/// `escalations/mathml-highlight`) and MathJax 3 draws its glyphs from CSS,
-/// with no text to paint. And the source of the TeX the Markdown export
-/// shows in place of the rendered text.
+/// A selection holds all of one, or part of one that is native MathML, by
+/// whole tokens (`Outline::widen`): what a script drew shows no text of the
+/// projection's to select a part of, and TeX shown as written is source,
+/// whose parts rarely mean anything. Highlighted by an attribute rather than
+/// a highlight range: on the element when all of it is covered, else on the
+/// largest of its MathML elements that are. Browsers do not paint
+/// `::highlight()` on stretchy operators (see `escalations/mathml-highlight`),
+/// and MathJax 3 draws its glyphs from CSS, with no text to paint. And the
+/// source of the TeX the Markdown export shows in place of the rendered text.
 pub struct Formula {
     element: Element,
     pub notation: Notation,
@@ -88,7 +92,28 @@ pub struct Formula {
     pub tex: Option<String>,
     /// Display rather than inline math, which the export writes as `$$…$$`.
     pub display: bool,
+    /// Every element of the MathML whose text is projected, in document
+    /// order: the elements to mark when part of the formula is highlighted.
+    parts: Vec<Part>,
+    /// The same elements as the core reads them, if there are any.
+    mathml: Option<mathml::Node>,
 }
+
+/// An element of a formula's MathML.
+struct Part {
+    element: Element,
+    /// Where its text lies in the projection; empty for an element without
+    /// text, such as `<mspace>`.
+    span: Span,
+    /// How many of the formula's MathML elements hold it.
+    depth: usize,
+}
+
+/// How deep into a formula's MathML its elements are read: deeper than any
+/// formula a person writes, and shallow enough that nothing made of them
+/// can exhaust the stack. What lies deeper is read as part of the elements
+/// above it.
+const DEEPEST: usize = 100;
 
 /// How a page writes a formula, each with its own answer to what the
 /// projection reads, what the eye sees, and where the TeX is.
@@ -143,29 +168,31 @@ impl Page {
             ..Reader::default()
         };
         reader.read(&body);
-        Some(Page {
-            projection: Arc::new(Projection::new(reader.text)),
-            pieces: reader.pieces,
-            formulas: reader.formulas,
+        let outline = Outline {
             headings: reader.headings,
-        })
-    }
-
-    /// The headings and formulas, as the core needs them to group
-    /// annotations and to write formulas as TeX.
-    pub fn outline(&self) -> Outline {
-        Outline {
-            headings: self.headings.clone(),
-            formulas: self
+            formulas: reader
                 .formulas
                 .iter()
                 .map(|formula| html_annotator::Formula {
                     span: formula.span,
                     tex: formula.tex.clone(),
                     display: formula.display,
+                    mathml: formula.mathml.clone(),
                 })
                 .collect(),
-        }
+        };
+        Some(Page {
+            projection: Arc::new(Projection::new(reader.text)),
+            pieces: reader.pieces,
+            formulas: reader.formulas,
+            outline,
+        })
+    }
+
+    /// The headings and formulas, as the core needs them to group
+    /// annotations, to quote formulas and to write them as TeX.
+    pub fn outline(&self) -> Outline {
+        self.outline.clone()
     }
 
     /// The boxes `span` occupies in the frame's viewport, one per line, in
@@ -222,8 +249,10 @@ impl Page {
         self.formulas.iter().map(|formula| formula.span)
     }
 
-    /// The span of the frame's current selection, widened to whole formulas
-    /// and whole grapheme clusters; `None` when nothing is selected.
+    /// The span of the frame's current selection, widened as quotes are:
+    /// to whole formulas, or whole tokens of the one formula it lies inside
+    /// when that is MathML (`Outline::widen`), and to whole grapheme
+    /// clusters. `None` when nothing is selected.
     ///
     /// Several ranges, which Firefox allows, count from the start of the
     /// first to the end of the last.
@@ -246,7 +275,7 @@ impl Page {
             last.end_offset().ok()?,
             false,
         )?;
-        let span = Span::new(start, end.max(start)).widen_over(self.formula_spans());
+        let span = self.outline.widen(Span::new(start, end.max(start)));
         let span = self.projection.snap(span);
         (!span.is_empty()).then_some(span)
     }
@@ -276,9 +305,10 @@ impl Page {
         Some(range)
     }
 
-    /// What lies under the point `(x, y)` of the frame's viewport: a whole
-    /// formula, or one grapheme cluster. `None` over margins, images and
-    /// empty space.
+    /// What lies under the point `(x, y)` of the frame's viewport: one
+    /// grapheme cluster, or in a formula the innermost of its MathML elements
+    /// there, or the whole formula. `None` over margins, images and empty
+    /// space.
     ///
     /// `caretPositionFromPoint` gives the gap between two characters nearest
     /// the point, not the character the point is on, and it gives one even
@@ -294,7 +324,7 @@ impl Page {
                 .iter()
                 .find(|formula| formula.element.contains(Some(&element)))
         {
-            return Some(formula.span);
+            return Some(formula.under(&element, x, y));
         }
 
         // Chrome 128 and Firefox 20 have it; calling a missing method through
@@ -431,10 +461,13 @@ impl Page {
 /// One step of the walk over the document.
 enum Step {
     Visit(Node),
-    /// Leaving an outermost formula, which began at this code point.
-    LeaveFormula(Element, Notation, usize),
+    /// Leaving an outermost formula, which began at this code point, and
+    /// whose MathML elements begin at this index of `Reader::parts`.
+    LeaveFormula(Element, Notation, usize, usize),
     /// Leaving the heading at this index of `Reader::headings`.
     LeaveHeading(usize),
+    /// Leaving the MathML element at this index of `Reader::parts`.
+    LeavePart(usize),
 }
 
 #[derive(Default)]
@@ -444,6 +477,10 @@ struct Reader {
     pieces: Vec<Piece>,
     formulas: Vec<Formula>,
     headings: Vec<Heading>,
+    /// The MathML elements of the formula being read, in document order.
+    parts: Vec<Part>,
+    /// How many of them the walk is inside.
+    depth: usize,
     /// What MathJax typeset, and from which TeX.
     typeset: Vec<(Element, String)>,
 }
@@ -457,11 +494,12 @@ impl Reader {
         while let Some(step) = steps.pop() {
             let node = match step {
                 Step::Visit(node) => node,
-                Step::LeaveFormula(element, notation, start) => {
+                Step::LeaveFormula(element, notation, start, first_part) => {
                     in_formula = false;
+                    let parts = self.parts.split_off(first_part);
                     if self.len > start {
                         let mut formula =
-                            Formula::new(element, notation, Span::new(start, self.len));
+                            Formula::new(element, notation, Span::new(start, self.len), parts);
                         if formula.tex.is_none() && notation == Notation::MathJax {
                             formula.tex = self
                                 .typeset
@@ -477,6 +515,11 @@ impl Reader {
                     self.headings[i].span.end = self.len;
                     continue;
                 }
+                Step::LeavePart(i) => {
+                    self.parts[i].span.end = self.len;
+                    self.depth -= 1;
+                    continue;
+                }
             };
             match node.node_type() {
                 Node::TEXT_NODE => self.text(node.unchecked_ref()),
@@ -486,12 +529,27 @@ impl Reader {
                     // is part of the outer one.
                     if !in_formula && let Some(notation) = Notation::of(element) {
                         in_formula = true;
-                        steps.push(Step::LeaveFormula(element.clone(), notation, self.len));
-                        match notation.text(element) {
-                            Some(part) => steps.push(Step::Visit(part.into())),
-                            None => push_children(&mut steps, element),
+                        steps.push(Step::LeaveFormula(
+                            element.clone(),
+                            notation,
+                            self.len,
+                            self.parts.len(),
+                        ));
+                        if let Some(part) = notation.text(element) {
+                            steps.push(Step::Visit(part.into()));
+                            continue;
                         }
-                        continue;
+                        // Read on as any element: native MathML's `<math>`
+                        // is the first element of its MathML.
+                    }
+                    if in_formula && is_mathml(element) && self.depth < DEEPEST {
+                        self.parts.push(Part {
+                            element: element.clone(),
+                            span: Span::new(self.len, self.len),
+                            depth: self.depth,
+                        });
+                        self.depth += 1;
+                        steps.push(Step::LeavePart(self.parts.len() - 1));
                     }
                     match element.local_name().as_str() {
                         "script" | "style" | "noscript" | "template" => {}
@@ -553,15 +611,95 @@ fn push_children(steps: &mut Vec<Step>, parent: &Node) {
 const FORMULAS: &str = "math, .katex, mjx-container, .math";
 
 impl Formula {
-    fn new(element: Element, notation: Notation, span: Span) -> Self {
+    fn new(element: Element, notation: Notation, span: Span, parts: Vec<Part>) -> Self {
         Formula {
             notation,
             hidden: notation.hidden(&element),
             span,
             tex: notation.tex(&element),
             display: notation.display(&element),
+            mathml: tree(&parts),
+            parts,
             element,
         }
+    }
+
+    /// What a click at `(x, y)` on `element`, which is inside this formula,
+    /// is on: where its MathML is what shows, the innermost of its elements
+    /// with text there, and otherwise all of it.
+    ///
+    /// Innermost by the boxes MathML lays out, which hold what they show,
+    /// and only between them by `element`: browsers find that by text boxes,
+    /// and Chrome 159 gives the lower half of a fraction's numerator to its
+    /// denominator, whose text box reaches up into it.
+    fn under(&self, element: &Element, x: f64, y: f64) -> Span {
+        if self.notation != Notation::MathMl {
+            return self.span;
+        }
+        let with_text = || self.parts.iter().filter(|part| !part.span.is_empty());
+        with_text()
+            .filter(|part| {
+                let rect = part.element.get_bounding_client_rect();
+                rect.left() <= x && x <= rect.right() && rect.top() <= y && y <= rect.bottom()
+            })
+            .max_by_key(|part| part.depth)
+            .or_else(|| {
+                with_text()
+                    .filter(|part| part.element.contains(Some(element)))
+                    .max_by_key(|part| part.depth)
+            })
+            .map_or(self.span, |part| part.span)
+    }
+
+    /// Mark with `attribute` what `spans` cover of this formula: the element
+    /// when they cover all of it. Of native MathML they may cover a part,
+    /// by whole tokens, and then the largest of its elements they cover are
+    /// marked, each but not inside another: one mark is one box of colour.
+    fn mark(&self, attribute: &str, spans: &[Span]) -> Result<(), JsValue> {
+        let mathml = self
+            .mathml
+            .as_ref()
+            .filter(|_| self.notation == Notation::MathMl);
+        let Some(mathml) = mathml else {
+            self.element
+                .toggle_attribute_with_force(attribute, !spans.is_empty())?;
+            return Ok(());
+        };
+        let covered = merged(
+            spans
+                .iter()
+                .map(|span| {
+                    let start = span.start.max(self.span.start);
+                    let end = span.end.min(self.span.end).max(start);
+                    mathml.snap(Span::new(start, end))
+                })
+                .collect(),
+        );
+        let covers = |span: Span| {
+            !span.is_empty()
+                && covered
+                    .iter()
+                    .any(|c| c.start <= span.start && span.end <= c.end)
+        };
+        let whole = covers(self.span);
+        self.element.toggle_attribute_with_force(attribute, whole)?;
+        // Whether each open element, or one around it, is covered.
+        let mut open: Vec<(usize, bool)> = Vec::new();
+        for part in &self.parts {
+            while open.last().is_some_and(|&(depth, _)| depth >= part.depth) {
+                open.pop();
+            }
+            if part.element.is_same_node(Some(&self.element)) {
+                open.push((part.depth, whole));
+                continue;
+            }
+            let around = whole || open.last().is_some_and(|&(_, covered)| covered);
+            let covered = covers(part.span);
+            part.element
+                .toggle_attribute_with_force(attribute, covered && !around)?;
+            open.push((part.depth, around || covered));
+        }
+        Ok(())
     }
 
     /// Whether `node` is in what this formula shows but does not project.
@@ -594,6 +732,70 @@ impl Formula {
             vec![self.element.clone()]
         } else {
             boxes
+        }
+    }
+}
+
+/// `spans` in order, those that overlap or touch made one, the empty ones
+/// left out.
+fn merged(mut spans: Vec<Span>) -> Vec<Span> {
+    spans.retain(|span| !span.is_empty());
+    spans.sort();
+    let mut merged: Vec<Span> = Vec::new();
+    for span in spans {
+        match merged.last_mut() {
+            Some(last) if span.start <= last.end => last.end = last.end.max(span.end),
+            _ => merged.push(span),
+        }
+    }
+    merged
+}
+
+/// The MathML of `parts` as the core reads it, with the attributes that
+/// change its TeX: each part's children are the parts after it one level
+/// deeper, up to the next at its own level. `None` without parts.
+fn tree(parts: &[Part]) -> Option<mathml::Node> {
+    let mut open: Vec<(usize, mathml::Node)> = Vec::new();
+    let mut roots = Vec::new();
+    for part in parts {
+        close(&mut open, &mut roots, part.depth);
+        let attributes = ATTRIBUTES
+            .iter()
+            .filter_map(|&name| Some((name.to_string(), part.element.get_attribute(name)?)))
+            .collect();
+        open.push((
+            part.depth,
+            mathml::Node {
+                name: part.element.local_name(),
+                span: part.span,
+                attributes,
+                children: Vec::new(),
+            },
+        ));
+    }
+    close(&mut open, &mut roots, 0);
+    // One `<math>`, in every notation; were there several, their row.
+    if roots.len() > 1 {
+        let span = Span::new(roots[0].span.start, roots[roots.len() - 1].span.end);
+        return Some(mathml::Node {
+            name: "mrow".to_string(),
+            span,
+            attributes: Vec::new(),
+            children: roots,
+        });
+    }
+    roots.pop()
+}
+
+/// Close the open parts at `depth` or deeper, each into the one around it.
+fn close(open: &mut Vec<(usize, mathml::Node)>, roots: &mut Vec<mathml::Node>, depth: usize) {
+    while open.last().is_some_and(|(at, _)| *at >= depth) {
+        let Some((_, node)) = open.pop() else {
+            break;
+        };
+        match open.last_mut() {
+            Some((_, parent)) => parent.children.push(node),
+            None => roots.push(node),
         }
     }
 }
@@ -915,16 +1117,19 @@ impl Layer {
 /// `text-shadow` on a highlight yet. A formula is marked on the boxes that
 /// show it (`Formula::boxes`), not on its element: display math is a block
 /// box as wide as the page, in MathML as in KaTeX and MathJax, while those
-/// boxes are as wide as the formula. KaTeX named its boxes `base` until
-/// 0.19, and `katex-base` since.
+/// boxes are as wide as the formula. A part of a MathML formula is marked on
+/// its own elements, whose boxes are as wide as they are. KaTeX named its
+/// boxes `base` until 0.19, and `katex-base` since.
 const STYLE: &str = "
 ::highlight(html-annotator) { background-color: rgb(255 200 0 / 0.5); }
 ::highlight(html-annotator-focus) { background-color: rgb(255 120 0 / 0.55); }
 math[data-html-annotator] > *,
+math [data-html-annotator],
 .katex[data-html-annotator] > .katex-html > :is(.base, .katex-base),
 mjx-container[data-html-annotator] > :is(mjx-math, svg),
 span.math[data-html-annotator] { background-color: rgb(255 200 0 / 0.5); }
 math[data-html-annotator-focus] > *,
+math [data-html-annotator-focus],
 .katex[data-html-annotator-focus] > .katex-html > :is(.base, .katex-base),
 mjx-container[data-html-annotator-focus] > :is(mjx-math, svg),
 span.math[data-html-annotator-focus] { background-color: rgb(255 120 0 / 0.55); }
@@ -968,10 +1173,10 @@ impl Painter {
 
     /// Show `spans` on `layer`, replacing whatever it showed before.
     ///
-    /// Prose is painted with the Highlight API. A formula that any span
-    /// overlaps is marked whole with the layer's attribute instead, and left
-    /// out of the highlight ranges, so it is never painted half in one way
-    /// and half in another.
+    /// Prose is painted with the Highlight API. Formulas are marked with the
+    /// layer's attribute instead, whole or, native MathML, in part
+    /// (`Formula::mark`), and left out of the highlight ranges, so that none
+    /// is painted half in one way and half in another.
     pub fn paint(&self, page: &Page, layer: Layer, spans: &[Span]) -> Result<(), JsValue> {
         let ranges: Vec<Range> = spans
             .iter()
@@ -992,10 +1197,12 @@ impl Painter {
         }
 
         for formula in &page.formulas {
-            let marked = spans.iter().any(|span| span.overlaps(formula.span));
-            formula
-                .element
-                .toggle_attribute_with_force(layer.attribute(), marked)?;
+            let touching: Vec<Span> = spans
+                .iter()
+                .copied()
+                .filter(|span| span.overlaps(formula.span))
+                .collect();
+            formula.mark(layer.attribute(), &touching)?;
         }
         Ok(())
     }

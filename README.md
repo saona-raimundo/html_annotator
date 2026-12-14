@@ -68,6 +68,8 @@ The design is in [Specification and plan.md](Specification%20and%20plan.md).
   - A document opened again, or saved with its annotations and opened over
     itself, is read again: its annotations are listed, and selecting text
     offers to comment.
+  - Part of a MathML formula can be quoted, the summand of a sum say, and
+    the Markdown export writes it as TeX made from the formula's MathML.
 
 ## Layout
 
@@ -81,6 +83,8 @@ The design is in [Specification and plan.md](Specification%20and%20plan.md).
     spans, in the specification's anchoring order.
   - `outline.rs` and `place.rs`: headings and formulas, and every annotation
     anchored, in reading order, under its heading.
+  - `mathml.rs`: a formula's MathML, to quote part of a formula and write
+    that part as TeX.
   - `collection.rs`, `merge.rs`, `ni.rs`, `time.rs`: export and import,
     merging by `id`, `ni:///sha-256;` IRIs, timestamps.
   - `markdown.rs`: the human-readable export.

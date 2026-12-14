@@ -5,6 +5,7 @@
 //! the sidebar and the Markdown export, and what TeX a quoted formula was
 //! written as, for the export to show instead of its rendered tokens.
 
+use crate::mathml::{self, Node};
 use crate::projection::{Projection, Span, fold};
 
 /// The headings and formulas of a document, in document order.
@@ -23,15 +24,20 @@ pub struct Heading {
     pub level: u8,
 }
 
-/// A `<math>` element.
+/// A formula: native MathML, KaTeX's or MathJax's rendering of TeX, or TeX
+/// that no script rendered.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Formula {
     /// Where its rendered text lies in the projection.
     pub span: Span,
-    /// Its `<annotation encoding="application/x-tex">`, if it has one.
+    /// The TeX its page carries for it, such as MathML's `<annotation
+    /// encoding="application/x-tex">`, if any.
     pub tex: Option<String>,
-    /// `display="block"`: written as `$$…$$` rather than `$…$`.
+    /// Display math: written as `$$…$$` rather than `$…$`.
     pub display: bool,
+    /// The MathML whose text the projection holds, if the formula has some:
+    /// what lets part of it be quoted, and written as TeX.
+    pub mathml: Option<Node>,
 }
 
 /// How a formula in a stretch of text is written out.
@@ -39,7 +45,10 @@ pub struct Formula {
 pub enum Math {
     /// As the browser renders it: the token text, `x2` for x².
     Rendered,
-    /// As its TeX, when it has some and the stretch holds all of it.
+    /// As TeX: the page's own for a whole formula that carries some, and
+    /// otherwise TeX made from the formula's MathML, for all of it or the
+    /// part the stretch holds. A formula with neither keeps its rendered
+    /// text.
     Tex,
 }
 
@@ -48,7 +57,8 @@ pub enum Math {
 pub enum Piece {
     /// Text as it reads, whitespace folded. Markdown needs it escaped.
     Prose(String),
-    /// A whole formula's TeX on one line. Markdown needs it left alone.
+    /// A formula's TeX on one line, or a part's. Markdown needs it left
+    /// alone.
     Tex { tex: String, display: bool },
 }
 
@@ -65,12 +75,30 @@ impl Outline {
         self.formulas.iter().map(|formula| formula.span)
     }
 
+    /// `span` as a selection is quoted. Inside one formula with MathML, it
+    /// quotes that part of it, by whole tokens ([`Node::snap`]). Otherwise
+    /// it takes whole every formula it reaches into ([`Span::widen_over`]):
+    /// a quote holds whole formulas or a part of one, never prose and half
+    /// a formula.
+    pub fn widen(&self, span: Span) -> Span {
+        let inside = self
+            .formulas
+            .iter()
+            .find(|formula| formula.span.start <= span.start && span.end <= formula.span.end);
+        match inside.and_then(|formula| formula.mathml.as_ref()) {
+            Some(mathml) => mathml.snap(span),
+            None => span.widen_over(self.formula_spans()),
+        }
+    }
+
     /// `span` of `projection` for reading, in pieces: every whitespace run
     /// folded to one space, the ends trimmed, and each formula written as
     /// `math` says.
     ///
-    /// A formula the span only partly covers, which a quote made elsewhere
-    /// may do, keeps its rendered text: half of its TeX would mean nothing.
+    /// The part of a formula that a span covers, as a selection inside it
+    /// does, is written inline whatever the formula is: as TeX made from its
+    /// MathML, since half of the page's TeX would mean nothing, or as its
+    /// rendered text when it has no MathML.
     pub fn pieces(&self, projection: &Projection, span: Span, math: Math) -> Vec<Piece> {
         let mut pieces = Vec::new();
         let mut prose = String::new();
@@ -79,14 +107,33 @@ impl Outline {
 
         for formula in self.formulas.iter().filter(|f| f.span.overlaps(span)) {
             let whole = span.start <= formula.span.start && formula.span.end <= span.end;
-            if let (Some(tex), Math::Tex, true) = (&formula.tex, math, whole) {
-                prose.push_str(take(at, formula.span.start));
+            let made = |part: Span| {
+                formula
+                    .mathml
+                    .as_ref()
+                    .map(|mathml| mathml::tex(mathml, projection, part))
+            };
+            let tex = match math {
+                Math::Rendered => None,
+                Math::Tex if whole => formula
+                    .tex
+                    .as_deref()
+                    .map(flatten_tex)
+                    .or_else(|| made(formula.span)),
+                Math::Tex => made(span),
+            };
+            if let Some(tex) = tex.filter(|tex| !tex.is_empty()) {
+                let covered = Span::new(
+                    span.start.max(formula.span.start),
+                    span.end.min(formula.span.end),
+                );
+                prose.push_str(take(at, covered.start));
                 push_prose(&mut pieces, &mut prose);
                 pieces.push(Piece::Tex {
-                    tex: flatten_tex(tex),
-                    display: formula.display,
+                    tex,
+                    display: formula.display && whole,
                 });
-                at = formula.span.end;
+                at = covered.end;
             }
         }
         prose.push_str(take(at, span.end));
@@ -177,11 +224,13 @@ mod tests {
                     span: Span::new(10, 11),
                     tex: Some("\\mathcal{A}".to_string()),
                     display: false,
+                    mathml: None,
                 },
                 Formula {
                     span: Span::new(29, 35),
                     tex: Some("\nO(1/n)\n".to_string()),
                     display: true,
+                    mathml: None,
                 },
             ],
         };
@@ -243,7 +292,7 @@ mod tests {
     }
 
     #[test]
-    fn a_formula_cut_by_the_span_keeps_its_rendered_text() {
+    fn a_formula_without_mathml_cut_by_the_span_keeps_its_rendered_text() {
         let (projection, outline) = sample();
         assert_eq!(
             outline.text(&projection, Span::new(24, 32), Math::Tex),
@@ -252,12 +301,83 @@ mod tests {
     }
 
     #[test]
-    fn a_formula_without_tex_keeps_its_rendered_text() {
+    fn a_formula_without_tex_or_mathml_keeps_its_rendered_text() {
         let (projection, mut outline) = sample();
         outline.formulas[0].tex = None;
         assert_eq!(
             outline.text(&projection, Span::new(6, 18), Math::Tex),
             "Let \u{1D49C} be fin"
+        );
+    }
+
+    /// "Rate O(1/n) holds.", with O(1/n) as MathML that carries no TeX,
+    /// one token per character.
+    fn with_mathml() -> (Projection, Outline) {
+        let projection = Projection::new("Rate O(1/n) holds.");
+        let token = |name: &str, at: usize| Node {
+            name: name.to_string(),
+            span: Span::new(at, at + 1),
+            attributes: Vec::new(),
+            children: Vec::new(),
+        };
+        let math = Node {
+            name: "math".to_string(),
+            span: Span::new(5, 11),
+            attributes: Vec::new(),
+            children: vec![
+                token("mi", 5),
+                token("mo", 6),
+                token("mn", 7),
+                token("mo", 8),
+                token("mi", 9),
+                token("mo", 10),
+            ],
+        };
+        let outline = Outline {
+            headings: vec![],
+            formulas: vec![Formula {
+                span: Span::new(5, 11),
+                tex: None,
+                display: false,
+                mathml: Some(math),
+            }],
+        };
+        assert_eq!(projection.get(Span::new(5, 11)), Some("O(1/n)"));
+        (projection, outline)
+    }
+
+    #[test]
+    fn a_selection_inside_a_formula_with_mathml_quotes_part_of_it() {
+        let (_, outline) = with_mathml();
+        assert_eq!(outline.widen(Span::new(7, 10)), Span::new(7, 10));
+        // Reaching outside, it takes the formula whole, from either side.
+        assert_eq!(outline.widen(Span::new(0, 8)), Span::new(0, 11));
+        assert_eq!(outline.widen(Span::new(9, 14)), Span::new(5, 14));
+        // A formula without MathML is taken whole even from inside.
+        let (_, without) = sample();
+        assert_eq!(without.widen(Span::new(31, 33)), Span::new(29, 35));
+    }
+
+    #[test]
+    fn a_part_of_a_formula_is_tex_made_from_its_mathml() {
+        let (projection, outline) = with_mathml();
+        assert_eq!(
+            outline.text(&projection, Span::new(7, 10), Math::Tex),
+            "$1/n$"
+        );
+        // Next to prose, as a quote made elsewhere may have it.
+        assert_eq!(
+            outline.text(&projection, Span::new(0, 8), Math::Tex),
+            "Rate $O(1$"
+        );
+        // A whole formula whose page carries no TeX: made the same way.
+        assert_eq!(
+            outline.text(&projection, Span::new(0, 18), Math::Tex),
+            "Rate $O(1/n)$ holds."
+        );
+        assert_eq!(
+            outline.text(&projection, Span::new(7, 10), Math::Rendered),
+            "1/n"
         );
     }
 

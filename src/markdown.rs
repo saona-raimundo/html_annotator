@@ -230,6 +230,7 @@ mod tests {
                 span: Span::new(64, 70),
                 tex: Some("O(1/n)".to_string()),
                 display: false,
+                mathml: None,
             }],
         };
         assert_eq!(projection.get(Span::new(64, 70)), Some("O(1/n)"));
@@ -342,6 +343,7 @@ mod tests {
                 span: Span::new(26, 29),
                 tex: Some("a_b".to_string()),
                 display: true,
+                mathml: None,
             }],
         };
         let identity = Identity {

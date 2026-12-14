@@ -63,8 +63,8 @@
       "to": "y",
       "exact": "without TeX: y",
       "heading": "Plain & simple",
-      "markdown": "without TeX: y",
-      "notes": "No annotation to substitute: the rendered token stays."
+      "markdown": "without TeX: $\\sqrt{y}$",
+      "notes": "No TeX on the page to substitute: TeX made from the MathML, which shows the root that the rendered token y leaves out."
     },
     {
       "id": "ambiguous",

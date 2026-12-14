@@ -139,6 +139,14 @@ Also, we try to adhere to the [Conventional Commits specification](https://www.c
     its `srcdoc` unchanged, the frame did not load: the sidebar stayed
     empty and selections offered nothing, while the old highlights still
     showed. Each document shown now gets a frame of its own.
+  - Part of a formula can be quoted: a selection inside one native MathML
+    formula takes that part of it, by whole tokens, where it took the whole
+    formula; one that reaches into prose still takes formulas whole. The
+    part is highlighted on the largest elements it covers, a click on a
+    formula hits the element under it, and the Markdown export writes the
+    part as TeX made from the formula's MathML (core: `mathml`), as it now
+    also does a whole formula whose page carries no TeX: hand-written
+    MathML, MathJax 3 saved after it ran.
   - The interface tests let the app of the test before finish what it had
     scheduled before they clear what this browser keeps.
 - The phase 0 spike in `app/`, with its findings in `app/README.md`. The

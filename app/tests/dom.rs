@@ -279,6 +279,29 @@ async fn a_selection_ending_inside_a_formula_takes_all_of_it() {
 }
 
 #[wasm_bindgen_test]
+async fn a_selection_inside_a_formula_takes_part_of_it_by_whole_tokens() {
+    // "rate sin x+12 then": `sin` and 12 are a token each, 5..8 and 11..13.
+    let f = Fixture::body(
+        "<p>rate <math><mi>sin</mi><mo>\u{2061}</mo><mi>x</mi><mo>+</mo><mn>12</mn></math> then</p>",
+    )
+    .await;
+    let page = f.page();
+    assert_eq!(page.projection.as_str(), "rate sin\u{2061}x+12 then");
+    // From inside `sin` to the plus: all of `sin`, and no further.
+    f.select(&page.range_of(&f.document, Span::new(6, 11)).unwrap());
+    assert_eq!(
+        page.selection(&f.window, &f.document),
+        Some(Span::new(5, 11))
+    );
+    // From the plus to inside 12: all of 12.
+    f.select(&page.range_of(&f.document, Span::new(10, 12)).unwrap());
+    assert_eq!(
+        page.selection(&f.window, &f.document),
+        Some(Span::new(10, 13))
+    );
+}
+
+#[wasm_bindgen_test]
 async fn a_selection_takes_whole_grapheme_clusters() {
     let f = Fixture::body("<p>cafe\u{301}!</p>").await;
     let page = f.page();
@@ -305,7 +328,7 @@ const TWO_FORMULAS: &str =
     "<p>a <math><mi>x</mi><mo>=</mo><mn>1</mn></math> b <math><mi>y</mi></math> c</p>";
 
 #[wasm_bindgen_test]
-async fn prose_is_highlighted_and_formulas_are_marked_whole() {
+async fn prose_is_highlighted_and_formulas_are_marked() {
     let f = Fixture::body(TWO_FORMULAS).await;
     let page = f.page();
     let painter = Painter::install(&f.window, &f.document).unwrap();
@@ -320,17 +343,71 @@ async fn prose_is_highlighted_and_formulas_are_marked_whole() {
     assert!(first.has_attribute(attribute));
     assert!(!second.has_attribute(attribute));
 
-    // A span that only cuts into a formula still marks all of it.
+    // A span that cuts into a formula, as one made elsewhere may, marks
+    // what it covers of it: the 1, not the formula.
     painter
         .paint(&page, Layer::Annotations, &[Span::new(4, 7)])
         .unwrap();
     assert_eq!(painter.painted(Layer::Annotations), 1);
-    assert!(first.has_attribute(attribute));
+    assert!(!first.has_attribute(attribute));
+    assert!(f.element("mn", 0).has_attribute(attribute));
 
     // Painting replaces what was there.
     painter.paint(&page, Layer::Annotations, &[]).unwrap();
     assert_eq!(painter.painted(Layer::Annotations), 0);
     assert!(!first.has_attribute(attribute));
+    assert!(!f.element("mn", 0).has_attribute(attribute));
+}
+
+#[wasm_bindgen_test]
+async fn a_part_of_a_formula_is_marked_on_the_largest_elements_it_covers() {
+    // X_i = a, at 0..4: the subscript holds X and i.
+    let f =
+        Fixture::body("<p><math><msub><mi>X</mi><mi>i</mi></msub><mo>=</mo><mi>a</mi></math></p>")
+            .await;
+    let page = f.page();
+    let painter = Painter::install(&f.window, &f.document).unwrap();
+    let marked = || {
+        let list = f
+            .document
+            .query_selector_all(&format!("[{}]", Layer::Annotations.attribute()))
+            .unwrap();
+        (0..list.length())
+            .map(|i| {
+                list.get(i)
+                    .unwrap()
+                    .unchecked_into::<Element>()
+                    .local_name()
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // X_i and the equals sign: the subscript is one box, not two.
+    painter
+        .paint(&page, Layer::Annotations, &[Span::new(0, 3)])
+        .unwrap();
+    assert_eq!(marked(), ["msub", "mo"]);
+    // Half of the subscript: what that covers, the i.
+    painter
+        .paint(&page, Layer::Annotations, &[Span::new(1, 2)])
+        .unwrap();
+    assert_eq!(marked(), ["mi"]);
+    assert_eq!(f.element("mi", 1).text_content().as_deref(), Some("i"));
+    assert!(
+        f.element("mi", 1)
+            .has_attribute(Layer::Annotations.attribute())
+    );
+    // Two spans that cover all of it between them: the formula, whole.
+    painter
+        .paint(
+            &page,
+            Layer::Annotations,
+            &[Span::new(0, 2), Span::new(2, 4)],
+        )
+        .unwrap();
+    assert_eq!(marked(), ["math"]);
+    // None of it is painted as a highlight range.
+    assert_eq!(painter.painted(Layer::Annotations), 0);
 }
 
 #[wasm_bindgen_test]
@@ -409,18 +486,24 @@ async fn a_point_on_a_cluster_hits_all_of_it() {
 }
 
 #[wasm_bindgen_test]
-async fn a_point_on_a_formula_hits_all_of_it() {
+async fn a_point_on_a_formula_hits_the_element_under_it() {
+    // "a x y b": the fraction's numerator is 2..3, its denominator 3..4.
     let f = Fixture::body(
         "<p style='font-size: 24px; margin: 8px'>a <math><mfrac><mi>x</mi><mi>y</mi></mfrac></math> b</p>",
     )
     .await;
     let page = f.page();
-    let rect = f.element("math", 0).get_bounding_client_rect();
-    let (x, y) = (
-        rect.left() + rect.width() / 2.0,
-        rect.top() + rect.height() / 2.0,
-    );
-    assert_eq!(page.hit(&f.document, x, y), Some(page.formulas()[0].span));
+    let centre = |element: Element| {
+        let rect = element.get_bounding_client_rect();
+        (
+            rect.left() + rect.width() / 2.0,
+            rect.top() + rect.height() / 2.0,
+        )
+    };
+    let (x, y) = centre(f.element("mi", 0));
+    assert_eq!(page.hit(&f.document, x, y), Some(Span::new(2, 3)));
+    let (x, y) = centre(f.element("mi", 1));
+    assert_eq!(page.hit(&f.document, x, y), Some(Span::new(3, 4)));
 }
 
 #[wasm_bindgen_test]

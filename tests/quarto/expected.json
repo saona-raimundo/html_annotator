@@ -39,6 +39,24 @@
       "notes": "Stops inside a display formula; its TeX, which Pandoc writes between newlines, comes out on one line."
     },
     {
+      "id": "inside-display-math",
+      "from": "𝟏{X",
+      "to": "=a}",
+      "exact": "𝟏{Xi=a}",
+      "heading": "1. Setup",
+      "markdown": "$\\mathbf{1}\\{X_{i}=a\\}$",
+      "notes": "Starts and stops inside a display formula: that part of it, the summand, and written as TeX made from its MathML, since the page's TeX is for the whole formula. Inline, as a part of a formula is."
+    },
+    {
+      "id": "inside-a-name",
+      "from": "ar(",
+      "to": "))",
+      "exact": "Var(p̂n(a))",
+      "heading": "3. Convergence",
+      "markdown": "$\\operatorname{Var}(\\hat{p}_{n}(a))$",
+      "notes": "Starts inside Var, one token, which is taken whole: \\operatorname{Var} is an <mo> of three letters."
+    },
+    {
       "id": "outside-the-bmp",
       "from": "such as 𝒜",
       "to": "𝒫 lie",

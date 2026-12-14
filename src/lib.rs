@@ -16,6 +16,8 @@
 //!   gives.
 //! * [`Outline`]: where the headings and formulas are, and quotes written
 //!   with formulas as TeX.
+//! * [`mathml`]: a formula's MathML, to quote part of a formula and write
+//!   that part as TeX.
 //! * [`place()`]: every annotation anchored and in reading order, under its
 //!   heading, for the sidebar and the Markdown export.
 //! * [`collection`]: export as an `AnnotationCollection`, and import of what
@@ -44,6 +46,8 @@ pub use projection::{Projection, Span};
 
 pub mod outline;
 pub use outline::{Formula, Heading, Math, Outline, Piece};
+
+pub mod mathml;
 
 pub mod select;
 pub use select::{Selection, select};

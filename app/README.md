@@ -51,9 +51,10 @@ just build      # release bundle into ../docs, as CI will publish it
 - `src/dom.rs`: the DOM layer of the specification, everything that touches
   the rendered document. It reads the projection with its Text-node map and
   formulas, converts between DOM ranges and projection spans (UTF-16 code
-  units and code points), reads the selection widened to whole formulas and
-  grapheme clusters, paints highlights, hit-tests points and scrolls. A
-  library (`src/lib.rs`) so its tests can link it.
+  units and code points), reads the selection widened as quotes are (whole
+  formulas or whole tokens of one, and grapheme clusters), paints
+  highlights, hit-tests points and scrolls. A library (`src/lib.rs`) so its
+  tests can link it.
 - `src/ui/`: the interface, in Leptos. `mod.rs` holds the state: the W3C
   annotations themselves, and what is derived from them through the core's
   `place`. `overlays.rs` is the menu, the popover and the editor;
@@ -90,20 +91,37 @@ so it cannot be checked there.
 
 ## The DOM layer's decisions
 
-- **Formulas are marked whole, not highlighted.** Browsers do not paint
+- **Formulas are marked, not highlighted.** Browsers do not paint
   `::highlight()` on stretchy MathML operators (phase 0, below), so a formula
   that a highlight touches gets an attribute (`data-html-annotator`, and
   `data-html-annotator-focus` for the focus layer), and the highlight ranges
-  skip it. The style goes on the formula's children, not on `<math>`, whose
-  block box for display math is as wide as the page. Checked in Chromium and
-  Firefox: one box around the formula, operators included.
+  skip it. A formula covered whole is marked on its element, and the style
+  goes on its children, not on `<math>`, whose block box for display math is
+  as wide as the page. Checked in Chromium and Firefox: one box around the
+  formula, operators included. A part of one is marked on the largest of its
+  elements the part covers, `<msub>` rather than its base and script, so
+  that the part is a few boxes of colour, not one per glyph.
+- **A selection inside one MathML formula quotes that part of it.** The
+  specification made formulas atomic. After the first review, a reader
+  wanted to comment on the summand of a display formula alone, so a
+  selection that starts and ends inside one native MathML formula keeps its
+  extent, by whole tokens (`<mi>`, `<mn>`, `<mo>`, `<mtext>`): never half of
+  `sin`. A selection that reaches into the prose around still takes each
+  formula whole, so that a quote holds whole formulas or a part of one,
+  never prose and half a formula. KaTeX, MathJax and TeX that no script
+  typeset stay atomic: what shows of the first two has no text of the
+  projection's to select a part of, and parts of TeX source rarely mean
+  anything.
 - **Selections widen in projection space.** The selection becomes a span,
-  which is widened over the formulas' spans and then to grapheme clusters.
-  Both are pure span operations in the core, tested natively.
+  which is widened by the core's `Outline::widen` (whole formulas, or whole
+  tokens inside one) and then to grapheme clusters. Both are pure span
+  operations in the core, tested natively.
 - **Hit-testing measures both neighbours of the caret.**
   `caretPositionFromPoint` returns the gap nearest the point, even in a
   margin, so the characters on either side are measured and the point must
-  fall in one of their boxes. A point on a formula hits all of it.
+  fall in one of their boxes. A point on a MathML formula hits the
+  innermost of its elements there, so that a click on a highlighted part
+  finds the annotation on it; on KaTeX or MathJax, all of the formula.
 - **Nothing from the frame is cast with `dyn_into`.** Its nodes come from the
   frame's own `Element` and `Text`, and `instanceof` against the app's fails
   for every one of them. Nodes are told apart by `node_type()`.
@@ -130,9 +148,9 @@ so it cannot be checked there.
   in the order it lays them out, an accent before its base. Its TeX is in
   `data-latex`. MathJax 3 writes no TeX into the page and keeps it in
   `MathJax.startup.document.math`, documented API, which the DOM layer
-  reads while the page's scripts run. So the Markdown export writes TeX
-  whichever library drew the formula, except for a page saved after
-  MathJax 3 ran.
+  reads while the page's scripts run. So the Markdown export writes the
+  page's TeX whichever library drew the formula, except for a page saved
+  after MathJax 3 ran: there it writes TeX made from the assistive MathML.
 - **TeX that no script typeset is a formula too.** Quarto leaves TeX in
   Pandoc's `<span class="math">` for MathJax or KaTeX to typeset in the
   browser. With the page's scripts off, as by default, the reader sees the
@@ -262,7 +280,8 @@ Further findings:
 - **Selections widen as designed.** A selection ending inside `O(1/n)` takes
   the whole formula, and one across a display formula takes all of it. The
   quote of the first is the specification's own example, "the value converges
-  at rate O(1/n)".
+  at rate O(1/n)". Since the first review, one inside a formula takes that
+  part of it instead.
 - **Two snags in the Rust DOM layer, both small.** Methods cannot be added to
   `web_sys::Window` (orphan rule), so the iframe's window is viewed through a
   local extern type. And objects from the iframe's realm fail `instanceof`,
