@@ -1,0 +1,6 @@
+# `cargo test --target wasm32-unknown-unknown` runs tests/dom.rs in a browser
+# through this runner. It must be the version of wasm-bindgen in Cargo.lock;
+# `just setup` installs that one. Builds are unaffected: trunk calls
+# `cargo build`, which never uses a runner.
+[target.wasm32-unknown-unknown]
+runner = "wasm-bindgen-test-runner"

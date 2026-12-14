@@ -1,0 +1,512 @@
+//! The DOM layer, in a real browser.
+//!
+//! Runs under wasm-bindgen-test; see `app/README.md` for how. Documents come
+//! two ways. `parse` uses DOMParser, which parses with scripting disabled as
+//! the sandboxed frame does, and is enough for the projection and for ranges.
+//! `Fixture` loads a document into a sandboxed iframe exactly as the app
+//! does, for what needs a window or layout: selections, highlights,
+//! hit-testing.
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use html_annotator::{Span, select};
+use html_annotator_app::dom::{self, Layer, Listener, Page, Painter};
+use wasm_bindgen::JsCast;
+use wasm_bindgen_futures::JsFuture;
+use wasm_bindgen_test::*;
+use web_sys::{Document, Element, HtmlIFrameElement, Window};
+
+wasm_bindgen_test_configure!(run_in_browser);
+
+/// The Quarto fixture, as phase 0 measured it in Chromium and Firefox.
+const QUARTO: &str = include_str!("../../tests/quarto/producers/quarto-1.8.27.html");
+
+fn wrap(body: &str) -> String {
+    format!(
+        "<!doctype html><html><head><meta charset=utf-8><title>t</title></head><body>{body}</body></html>"
+    )
+}
+
+fn parse(body: &str) -> Document {
+    parse_document(&wrap(body))
+}
+
+fn parse_document(html: &str) -> Document {
+    web_sys::DomParser::new()
+        .unwrap()
+        .parse_from_string(html, web_sys::SupportedType::TextHtml)
+        .unwrap()
+}
+
+/// A document in a sandboxed iframe, removed when dropped.
+///
+/// Fixed in the top-left corner and opaque, so it is laid out and on screen
+/// whatever else the runner's page holds.
+struct Fixture {
+    iframe: HtmlIFrameElement,
+    window: Window,
+    document: Document,
+}
+
+impl Fixture {
+    async fn body(body: &str) -> Fixture {
+        Fixture::document(&wrap(body)).await
+    }
+
+    async fn document(html: &str) -> Fixture {
+        let host = web_sys::window().unwrap().document().unwrap();
+        let iframe: HtmlIFrameElement = host.create_element("iframe").unwrap().unchecked_into();
+        iframe
+            .set_attribute("sandbox", "allow-same-origin")
+            .unwrap();
+        iframe
+            .set_attribute(
+                "style",
+                "position: fixed; top: 0; left: 0; width: 800px; height: 600px; \
+                 border: 0; background: white; z-index: 1",
+            )
+            .unwrap();
+        let loaded = js_sys::Promise::new(&mut |resolve, _| iframe.set_onload(Some(&resolve)));
+        iframe.set_srcdoc(html);
+        host.body().unwrap().append_child(&iframe).unwrap();
+        JsFuture::from(loaded).await.unwrap();
+        Fixture {
+            window: iframe.content_window().unwrap(),
+            document: iframe.content_document().unwrap(),
+            iframe,
+        }
+    }
+
+    fn page(&self) -> Page {
+        Page::read(&self.document).unwrap()
+    }
+
+    /// Make `range` the frame's selection, as a mouse would.
+    fn select(&self, range: &web_sys::Range) {
+        let selection = self.window.get_selection().unwrap().unwrap();
+        selection.remove_all_ranges().unwrap();
+        selection.add_range(range).unwrap();
+    }
+
+    /// The `i`-th element matching `selector`, cast without `instanceof`:
+    /// it belongs to the frame's realm.
+    fn element(&self, selector: &str, i: u32) -> Element {
+        self.document
+            .query_selector_all(selector)
+            .unwrap()
+            .get(i)
+            .unwrap()
+            .unchecked_into()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        self.iframe.remove();
+    }
+}
+
+// ----------------------------------------------------------------- projection
+
+#[wasm_bindgen_test]
+fn the_projection_skips_scripts_styles_noscript_and_template() {
+    let document = parse(
+        "<p>a<script>no()</script>b<style>p {}</style>c</p>\
+         <noscript><p>shown with scripts off, never projected</p></noscript>\
+         <template><p>inert</p></template><p>d</p>",
+    );
+    assert_eq!(Page::read(&document).unwrap().projection.as_str(), "abcd");
+}
+
+#[wasm_bindgen_test]
+fn the_projection_keeps_only_the_rendered_part_of_semantics() {
+    // Pretty-printed, so a whitespace Text node comes before the formula: the
+    // specification's "first child" would keep that and drop the formula.
+    let document = parse(
+        r#"<p>x <math><semantics>
+            <mrow><msup><mi>x</mi><mn>2</mn></msup></mrow>
+            <annotation encoding="application/x-tex">x^2</annotation>
+            <annotation-xml encoding="MathML-Content"><ci>x</ci></annotation-xml>
+        </semantics></math> y</p>"#,
+    );
+    assert_eq!(Page::read(&document).unwrap().projection.as_str(), "x x2 y");
+}
+
+#[wasm_bindgen_test]
+fn whitespace_is_kept_as_it_is_in_the_dom() {
+    let document = parse("<p>one\n   two</p>\n<p>\tthree</p>");
+    assert_eq!(
+        Page::read(&document).unwrap().projection.as_str(),
+        "one\n   two\n\tthree"
+    );
+}
+
+#[wasm_bindgen_test]
+fn formulas_are_recorded_with_their_tex_and_display() {
+    let document = parse(
+        r#"<p>Let <math><semantics><mi>𝒜</mi><annotation encoding="application/x-tex">\mathcal{A}</annotation></semantics></math> be</p>
+<math display="block"><semantics><mrow><mi>a</mi><mo>=</mo><mi>b</mi></mrow><annotation encoding="application/x-tex">
+a = b
+</annotation></semantics></math><p><math><mi>z</mi></math></p><p><math></math></p>"#,
+    );
+    let page = Page::read(&document).unwrap();
+    let formulas = page.formulas();
+    // The empty fourth one has no text to select, and is not recorded.
+    assert_eq!(formulas.len(), 3);
+    let text: Vec<&str> = formulas
+        .iter()
+        .map(|f| page.projection.get(f.span).unwrap())
+        .collect();
+    assert_eq!(text, ["𝒜", "a=b", "z"]);
+    // 𝒜 is one code point, after the four of "Let ".
+    assert_eq!(formulas[0].span, Span::new(4, 5));
+    assert_eq!(formulas[0].tex.as_deref(), Some("\\mathcal{A}"));
+    assert!(!formulas[0].display);
+    // Display TeX arrives between newlines, and leaves without them.
+    assert_eq!(formulas[1].tex.as_deref(), Some("a = b"));
+    assert!(formulas[1].display);
+    assert_eq!(formulas[2].tex, None);
+}
+
+#[wasm_bindgen_test]
+fn a_formula_inside_a_formula_is_part_of_it() {
+    let document = parse("<p><math><mtext><math><mi>y</mi></math></mtext><mi>x</mi></math></p>");
+    let page = Page::read(&document).unwrap();
+    assert_eq!(page.formulas().len(), 1);
+    assert_eq!(page.formulas()[0].span, Span::new(0, 2));
+}
+
+// ---------------------------------------------------------------- conversions
+
+#[wasm_bindgen_test]
+fn utf16_offsets_become_code_points() {
+    // 𝒜 is two UTF-16 code units, so "b" is at DOM offset 4 and code point 3.
+    let document = parse("<p>a\u{1D49C} b</p>");
+    let page = Page::read(&document).unwrap();
+    let text = document
+        .query_selector("p")
+        .unwrap()
+        .unwrap()
+        .first_child()
+        .unwrap();
+    let range = document.create_range().unwrap();
+    range.set_start(&text, 4).unwrap();
+    range.set_end(&text, 5).unwrap();
+    assert_eq!(String::from(range.to_string()), "b");
+    assert_eq!(page.span_of(&document, &range), Some(Span::new(3, 4)));
+}
+
+#[wasm_bindgen_test]
+fn a_boundary_inside_a_surrogate_pair_rounds_up() {
+    assert_eq!(dom::code_points_in("a\u{1D49C}b", 2), 2);
+    assert_eq!(dom::utf16_units_in("a\u{1D49C}b", 2), 3);
+}
+
+#[wasm_bindgen_test]
+fn a_boundary_between_elements_maps_to_the_next_text() {
+    let document = parse("<p>ab</p><p>cd</p>");
+    let page = Page::read(&document).unwrap();
+    let body = document.body().unwrap();
+    let second = document.query_selector_all("p").unwrap().get(1).unwrap();
+    let range = document.create_range().unwrap();
+    range.set_start(&body, 1).unwrap();
+    range.set_end(&second, 0).unwrap();
+    assert_eq!(page.span_of(&document, &range), Some(Span::new(2, 2)));
+}
+
+#[wasm_bindgen_test]
+fn a_boundary_in_hidden_tex_maps_past_it() {
+    let document = parse(
+        r#"<p>a<math><semantics><mi>x</mi><annotation encoding="application/x-tex">x</annotation></semantics></math>b</p>"#,
+    );
+    let page = Page::read(&document).unwrap();
+    let tex = document
+        .query_selector("annotation")
+        .unwrap()
+        .unwrap()
+        .first_child()
+        .unwrap();
+    let range = document.create_range().unwrap();
+    range.set_start(&tex, 0).unwrap();
+    assert_eq!(page.span_of(&document, &range), Some(Span::new(2, 2)));
+}
+
+#[wasm_bindgen_test]
+fn every_span_round_trips_through_a_range() {
+    // Several Text nodes, element boundaries, characters outside the BMP and
+    // a five-code-point cluster.
+    let document =
+        parse("<p>ab<b>c\u{1D49C}d</b></p><p>e\u{1F469}\u{200D}\u{1F469}\u{200D}\u{1F467}f</p>");
+    let page = Page::read(&document).unwrap();
+    let len = page.projection.len();
+    assert_eq!(len, 12);
+    for start in 0..=len {
+        for end in start..=len {
+            let span = Span::new(start, end);
+            let range = page.range_of(&document, span).unwrap();
+            assert_eq!(page.span_of(&document, &range), Some(span), "{span:?}");
+            assert_eq!(
+                String::from(range.to_string()),
+                page.projection.get(span).unwrap(),
+                "{span:?}"
+            );
+        }
+    }
+}
+
+// ----------------------------------------------------------------- selections
+
+#[wasm_bindgen_test]
+async fn a_selection_ending_inside_a_formula_takes_all_of_it() {
+    let f = Fixture::body(
+        "<p>rate <math><mi>O</mi><mo>(</mo><mn>1</mn><mo>/</mo><mi>n</mi><mo>)</mo></math>. Then</p>",
+    )
+    .await;
+    let page = f.page();
+    // "rate O(1", which stops between the 1 and the slash.
+    f.select(&page.range_of(&f.document, Span::new(0, 8)).unwrap());
+    assert_eq!(
+        page.selection(&f.window, &f.document),
+        Some(Span::new(0, 11))
+    );
+    // And one starting inside it, from the other side.
+    f.select(&page.range_of(&f.document, Span::new(9, 14)).unwrap());
+    assert_eq!(
+        page.selection(&f.window, &f.document),
+        Some(Span::new(5, 14))
+    );
+}
+
+#[wasm_bindgen_test]
+async fn a_selection_takes_whole_grapheme_clusters() {
+    let f = Fixture::body("<p>cafe\u{301}!</p>").await;
+    let page = f.page();
+    f.select(&page.range_of(&f.document, Span::new(0, 4)).unwrap());
+    assert_eq!(
+        page.selection(&f.window, &f.document),
+        Some(Span::new(0, 5))
+    );
+}
+
+#[wasm_bindgen_test]
+async fn nothing_selected_is_no_selection() {
+    let f = Fixture::body("<p>text</p>").await;
+    let page = f.page();
+    assert_eq!(page.selection(&f.window, &f.document), None);
+    f.select(&page.range_of(&f.document, Span::new(2, 2)).unwrap());
+    assert_eq!(page.selection(&f.window, &f.document), None);
+}
+
+// ----------------------------------------------------------------- highlights
+
+/// "a x=1 b y c": the formulas are code points 2..5 and 8..9.
+const TWO_FORMULAS: &str =
+    "<p>a <math><mi>x</mi><mo>=</mo><mn>1</mn></math> b <math><mi>y</mi></math> c</p>";
+
+#[wasm_bindgen_test]
+async fn prose_is_highlighted_and_formulas_are_marked_whole() {
+    let f = Fixture::body(TWO_FORMULAS).await;
+    let page = f.page();
+    let painter = Painter::install(&f.window, &f.document).unwrap();
+    let (first, second) = (f.element("math", 0), f.element("math", 1));
+    let attribute = Layer::Annotations.attribute();
+
+    // "a x=1 b": prose on both sides of a formula it covers.
+    painter
+        .paint(&page, Layer::Annotations, &[Span::new(0, 7)])
+        .unwrap();
+    assert_eq!(painter.painted(Layer::Annotations), 2, "'a ' and ' b'");
+    assert!(first.has_attribute(attribute));
+    assert!(!second.has_attribute(attribute));
+
+    // A span that only cuts into a formula still marks all of it.
+    painter
+        .paint(&page, Layer::Annotations, &[Span::new(4, 7)])
+        .unwrap();
+    assert_eq!(painter.painted(Layer::Annotations), 1);
+    assert!(first.has_attribute(attribute));
+
+    // Painting replaces what was there.
+    painter.paint(&page, Layer::Annotations, &[]).unwrap();
+    assert_eq!(painter.painted(Layer::Annotations), 0);
+    assert!(!first.has_attribute(attribute));
+}
+
+#[wasm_bindgen_test]
+async fn focus_is_a_layer_of_its_own() {
+    let f = Fixture::body(TWO_FORMULAS).await;
+    let page = f.page();
+    let painter = Painter::install(&f.window, &f.document).unwrap();
+    painter
+        .paint(
+            &page,
+            Layer::Annotations,
+            &[Span::new(0, 1), Span::new(10, 11)],
+        )
+        .unwrap();
+    painter
+        .paint(&page, Layer::Focus, &[Span::new(8, 11)])
+        .unwrap();
+    assert_eq!(painter.painted(Layer::Annotations), 2);
+    assert_eq!(painter.painted(Layer::Focus), 1);
+    assert!(f.element("math", 1).has_attribute(Layer::Focus.attribute()));
+
+    painter.paint(&page, Layer::Focus, &[]).unwrap();
+    assert_eq!(painter.painted(Layer::Annotations), 2);
+    assert_eq!(painter.painted(Layer::Focus), 0);
+}
+
+#[wasm_bindgen_test]
+async fn painting_leaves_the_projection_alone() {
+    // The stylesheet goes into <head> and the marks are attributes: neither
+    // is text, so offsets made before painting hold after it.
+    let f = Fixture::body(TWO_FORMULAS).await;
+    let before = f.page().projection;
+    let painter = Painter::install(&f.window, &f.document).unwrap();
+    painter
+        .paint(&f.page(), Layer::Annotations, &[Span::new(0, 11)])
+        .unwrap();
+    assert_eq!(f.page().projection, before);
+}
+
+// --------------------------------------------------------------- hit-testing
+
+#[wasm_bindgen_test]
+async fn a_point_on_a_character_hits_that_character() {
+    let f = Fixture::body("<p style='font: 24px monospace; margin: 8px'>abcdef</p>").await;
+    let page = f.page();
+    for c in 0..6 {
+        let rect = page
+            .range_of(&f.document, Span::new(c, c + 1))
+            .unwrap()
+            .get_bounding_client_rect();
+        let (x, y) = (
+            rect.left() + rect.width() / 2.0,
+            rect.top() + rect.height() / 2.0,
+        );
+        assert_eq!(
+            page.hit(&f.document, x, y),
+            Some(Span::new(c, c + 1)),
+            "character {c}"
+        );
+    }
+}
+
+#[wasm_bindgen_test]
+async fn a_point_on_a_cluster_hits_all_of_it() {
+    let f = Fixture::body("<p style='font: 24px serif; margin: 8px'>cafe\u{301}!</p>").await;
+    let page = f.page();
+    let rect = page
+        .range_of(&f.document, Span::new(3, 4))
+        .unwrap()
+        .get_bounding_client_rect();
+    let (x, y) = (
+        rect.left() + rect.width() / 2.0,
+        rect.top() + rect.height() / 2.0,
+    );
+    assert_eq!(page.hit(&f.document, x, y), Some(Span::new(3, 5)));
+}
+
+#[wasm_bindgen_test]
+async fn a_point_on_a_formula_hits_all_of_it() {
+    let f = Fixture::body(
+        "<p style='font-size: 24px; margin: 8px'>a <math><mfrac><mi>x</mi><mi>y</mi></mfrac></math> b</p>",
+    )
+    .await;
+    let page = f.page();
+    let rect = f.element("math", 0).get_bounding_client_rect();
+    let (x, y) = (
+        rect.left() + rect.width() / 2.0,
+        rect.top() + rect.height() / 2.0,
+    );
+    assert_eq!(page.hit(&f.document, x, y), Some(page.formulas()[0].span));
+}
+
+#[wasm_bindgen_test]
+async fn a_point_off_the_text_hits_nothing() {
+    let f = Fixture::body("<p style='margin: 8px'>short</p>").await;
+    assert_eq!(f.page().hit(&f.document, 700.0, 500.0), None);
+}
+
+// ------------------------------------------------------------------ listening
+
+#[wasm_bindgen_test]
+async fn a_listener_from_out_here_hears_the_frame_until_dropped() {
+    let f = Fixture::body("<p>x</p>").await;
+    let heard = Rc::new(Cell::new(0));
+    let counter = heard.clone();
+    let listener = Listener::new(&f.document, "pointerup", move |_| {
+        counter.set(counter.get() + 1)
+    })
+    .unwrap();
+    let event = web_sys::Event::new("pointerup").unwrap();
+    f.document.dispatch_event(&event).unwrap();
+    assert_eq!(heard.get(), 1);
+    drop(listener);
+    f.document.dispatch_event(&event).unwrap();
+    assert_eq!(heard.get(), 1);
+}
+
+// ------------------------------------------------------------------ canonical
+
+#[wasm_bindgen_test]
+fn only_an_absolute_canonical_url_is_taken() {
+    let with = |link: &str| {
+        dom::canonical_url(&parse_document(&format!(
+            "<!doctype html><html><head>{link}</head><body></body></html>"
+        )))
+    };
+    assert_eq!(
+        with("<link rel='canonical' href='https://example.org/report.html'>").as_deref(),
+        Some("https://example.org/report.html")
+    );
+    assert_eq!(
+        with("<link rel='alternate CANONICAL' href=' https://example.org/a '>").as_deref(),
+        Some("https://example.org/a")
+    );
+    // Relative: the frame's base is this app's address, not the document's.
+    assert_eq!(with("<link rel='canonical' href='report.html'>"), None);
+    assert_eq!(with(""), None);
+}
+
+// --------------------------------------------------------------- the fixture
+
+#[wasm_bindgen_test]
+async fn the_quarto_fixture_projects_as_phase_0_measured_it() {
+    // The same numbers in Chromium 152 and Firefox 162: a change here moves
+    // every offset in every annotation made on this document.
+    let f = Fixture::document(QUARTO).await;
+    let page = f.page();
+    assert_eq!(page.projection.len(), 1466);
+    assert_eq!(page.text_nodes(), 231);
+    assert_eq!(page.formulas().len(), 16);
+    assert!(page.formulas().iter().all(|formula| formula.tex.is_some()));
+    assert_eq!(
+        page.formulas()
+            .iter()
+            .filter(|formula| formula.display)
+            .count(),
+        2
+    );
+}
+
+#[wasm_bindgen_test]
+async fn the_specification_s_quote_comes_out_of_the_fixture() {
+    let f = Fixture::document(QUARTO).await;
+    let page = f.page();
+    let text = page.projection.as_str();
+    let start = text[..text.find("the value converges at rate").unwrap()]
+        .chars()
+        .count();
+    // Stop inside the formula, after "O(1".
+    let end = start + "the value converges at rate O(1".chars().count();
+    f.select(&page.range_of(&f.document, Span::new(start, end)).unwrap());
+    let span = page.selection(&f.window, &f.document).unwrap();
+    let selection = select(&page.projection, span).unwrap();
+    assert_eq!(selection.quote.exact, "the value converges at rate O(1/n)");
+    assert_eq!(
+        selection.quote.suffix.as_deref(),
+        Some(". This follows from the bias–var")
+    );
+}

@@ -1,0 +1,90 @@
+[package]
+name = "html_annotator_app"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT OR Unlicense OR CC0-1.0 OR Apache-2.0"
+description = "The HTML annotator web app"
+
+# Its own workspace, deliberately, as pdf_annotation_extractor's playground.
+#
+# Folded into the parent as a workspace member, `cargo build`, `cargo clippy
+# --all-targets` and `cargo test` at the root would all pull in leptos and
+# wasm-bindgen, the root Cargo.lock would carry two hundred entries for a
+# five-dependency core, and the MSRV job would start reporting the app's floor
+# rather than the core's. Nested here, the root toolchain never sees it and
+# `cd app` is the only way in.
+[workspace]
+
+[dependencies]
+# The core exactly as any other consumer gets it. If it ever grows a
+# dependency that will not build for the browser, this stops building.
+html_annotator = { path = ".." }
+
+leptos = { version = "0.8", features = ["csr"] }
+serde_json = "1"
+
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+console_error_panic_hook = "0.1"
+
+# Leptos enables some of these already; listed so a change upstream cannot
+# silently remove one out from under us.
+[dependencies.web-sys]
+version = "0.3"
+features = [
+    "CaretPosition",
+    "CharacterData",
+    "DataTransfer",
+    "Document",
+    "DomRect",
+    "DomRectList",
+    "DomRectReadOnly",
+    "DragEvent",
+    "Element",
+    "Event",
+    "EventTarget",
+    "File",
+    "FileList",
+    "HtmlElement",
+    "HtmlHeadElement",
+    "HtmlIFrameElement",
+    "HtmlInputElement",
+    "Location",
+    "MouseEvent",
+    "Node",
+    "NodeList",
+    "Range",
+    "Response",
+    "ScrollIntoViewOptions",
+    "ScrollLogicalPosition",
+    "Selection",
+    "Text",
+    "Url",
+    "Window",
+    "console",
+]
+
+[dev-dependencies]
+# The DOM layer is tested in a real browser: tests/dom.rs. See README.md for
+# how to run it, which needs wasm-bindgen-test-runner of the same version as
+# wasm-bindgen in Cargo.lock.
+wasm-bindgen-test = "0.3"
+# DOMParser parses with scripting disabled, as the sandboxed frame does, and
+# gives a document without the cost of a frame where no layout is needed.
+web-sys = { version = "0.3", features = ["DomParser", "SupportedType"] }
+
+# Size matters more than compile time for something served over the wire.
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+# wasm-bindgen 0.2.130 warns that this also strips the `target_features`
+# section it reads to detect Wasm features, and suggests stripping with
+# wasm-opt instead. `strip = "debuginfo"` silences it at the cost of the name
+# section: 678 KB of wasm instead of 407 KB, measured on the phase 0 spike.
+# Kept until the deploy (phase 5), which can run wasm-opt through trunk's
+# `data-wasm-opt`.
+strip = true

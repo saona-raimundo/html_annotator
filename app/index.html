@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <link data-trunk rel="copy-dir" href="./assets/" />
+        <meta charset="utf-8" />
+        <link rel="author" href="https://saona-raimundo.github.io/" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta
+            name="description"
+            content="Annotate HTML documents the way you annotate PDFs, in your browser."
+        />
+        <link rel="stylesheet" href="./assets/style.css" />
+        <title>HTML annotator</title>
+
+        <!--
+            The sample is taken from the fixture corpus rather than copied in,
+            so what the app demonstrates is what the tests check. An explicit
+            copy-file entry, so that a new rendering in the corpus does not
+            silently grow the bundle.
+        -->
+        <link
+            data-trunk
+            rel="copy-file"
+            href="../tests/quarto/producers/quarto-1.8.27.html"
+            data-target-path="samples"
+        />
+    </head>
+    <body>
+        <noscript>
+            This page contains webassembly and javascript content, please enable
+            javascript in your browser.
+        </noscript>
+    </body>
+</html>

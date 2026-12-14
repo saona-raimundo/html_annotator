@@ -1,0 +1,55 @@
+# Build, serve and watch
+#
+# ../src as well as src: the core is a path dependency, so a change there is a
+# change to this application and should reload the page too.
+serve:
+	trunk serve --watch src --watch assets --watch index.html --watch ../src --open
+
+# Format source code
+format:
+	leptosfmt src/*.rs
+	cargo fmt
+
+# Build what CI publishes, into the repository's docs/ folder
+#
+# --public-url ./ is what makes the bundle work from a subdirectory such as
+# /html_annotator/ on GitHub Pages. Without it trunk writes absolute paths and
+# every asset 404s one level up.
+build:
+	trunk build --release --public-url ./ --dist ../docs
+
+# What CI checks. clippy needs the wasm target: the application never compiles
+# for the host, and a lint that only fires under wasm32 would go unseen.
+check:
+	cargo fmt --check
+	cargo clippy --target wasm32-unknown-unknown --all-targets -- -D warnings
+
+# The DOM layer's tests, headless in Firefox and then Chrome
+#
+# Needs geckodriver and chromedriver on PATH. Without them, `just test-here`.
+test:
+	GECKODRIVER=geckodriver cargo test --target wasm32-unknown-unknown --test dom
+	CHROMEDRIVER=chromedriver cargo test --target wasm32-unknown-unknown --test dom
+
+# The DOM layer's tests, served at http://127.0.0.1:8000 for any browser to run
+#
+# Open the address, read the result, stop with Ctrl-C. Also how a browser
+# without a WebDriver gets tested.
+test-here:
+	NO_HEADLESS=1 WASM_BINDGEN_TEST_ADDRESS=127.0.0.1:8000 cargo test --target wasm32-unknown-unknown --test dom
+
+clean:
+	cargo clean
+	trunk clean
+	rm -rf ../docs
+
+# One-time setup on a fresh machine
+#
+# wasm-bindgen-test-runner refuses a module built by another version of
+# wasm-bindgen, so the one installed is read from Cargo.lock. Rerun after a
+# bump of wasm-bindgen.
+setup:
+	rustup target add wasm32-unknown-unknown
+	cargo install --locked trunk
+	cargo install --locked leptosfmt
+	cargo install --locked wasm-bindgen-cli --version "$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')"

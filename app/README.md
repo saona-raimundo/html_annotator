@@ -1,0 +1,132 @@
+# HTML annotator app
+
+Open a local HTML file, highlight passages, attach comments, export them. The
+document never leaves the browser: it is rendered in a sandboxed iframe whose
+own scripts do not run, and everything else happens in WebAssembly on this
+page.
+
+**Currently the spike, on the finished DOM layer (phase 2).** It loads a file
+into a script-disabled iframe and, for each selection made in it, shows both
+selectors and highlights what they select. Clicking a highlight, or a
+selection in the side panel, brings it into focus. The real interface is
+phase 3. The findings of phase 0 are below.
+
+## Development
+
+```sh
+just setup      # once: wasm32 target, trunk, leptosfmt, wasm-bindgen-test-runner
+just serve      # http://localhost:8080, reloads on change
+just check      # fmt and clippy, on the wasm target
+just test       # the DOM layer's tests, headless in Firefox and Chrome
+just test-here  # the same, served at http://127.0.0.1:8000 for any browser
+just build      # release bundle into ../docs, as CI will publish it
+```
+
+`http://localhost:8080/?selftest` loads the Quarto sample and makes three
+selections itself, through the path a mouse selection takes, and writes what
+it found as JSON into `#report`. That is how a browser is checked without
+anyone at the controls.
+
+- Framework: [leptos](https://leptos.dev/) (client-side rendering)
+- Bundler: [trunk](https://trunkrs.dev/)
+- Runner: [just](https://github.com/casey/just)
+
+### Folders
+
+- `src/dom.rs`: the DOM layer of the specification, everything that touches
+  the rendered document. It reads the projection with its Text-node map and
+  formulas, converts between DOM ranges and projection spans (UTF-16 code
+  units and code points), reads the selection widened to whole formulas and
+  grapheme clusters, paints highlights, hit-tests points and scrolls. A
+  library (`src/lib.rs`) so its tests can link it.
+- `src/main.rs`: the interface.
+- `tests/dom.rs`: the DOM layer in a real browser, under wasm-bindgen-test.
+- `assets/`: the stylesheet.
+- `../docs`: build output, git-ignored.
+
+### Testing the DOM layer
+
+`tests/dom.rs` runs in a browser, through `wasm-bindgen-test-runner`, which
+`.cargo/config.toml` names as the runner for the wasm target. It has to be
+the version of wasm-bindgen in `Cargo.lock`, which `just setup` installs.
+`just test` needs `geckodriver` and `chromedriver` on the PATH. Without them,
+`just test-here` serves the tests at a local address; opening it in any
+browser runs them and shows the result. That is how they were run during
+development, in Chromium 152 and Firefox 162; CI runs them headless in
+Firefox and Chrome.
+
+## The DOM layer's decisions
+
+- **Formulas are marked whole, not highlighted.** Browsers do not paint
+  `::highlight()` on stretchy MathML operators (phase 0, below), so a formula
+  that a highlight touches gets an attribute (`data-html-annotator`, and
+  `data-html-annotator-focus` for the focus layer), and the highlight ranges
+  skip it. The style goes on the formula's children, not on `<math>`, whose
+  block box for display math is as wide as the page. Checked in Chromium and
+  Firefox: one box around the formula, operators included.
+- **Selections widen in projection space.** The selection becomes a span,
+  which is widened over the formulas' spans and then to grapheme clusters.
+  Both are pure span operations in the core, tested natively.
+- **Hit-testing measures both neighbours of the caret.**
+  `caretPositionFromPoint` returns the gap nearest the point, even in a
+  margin, so the characters on either side are measured and the point must
+  fall in one of their boxes. A point on a formula hits all of it.
+- **Nothing from the frame is cast with `dyn_into`.** Its nodes come from the
+  frame's own `Element` and `Text`, and `instanceof` against the app's fails
+  for every one of them. Nodes are told apart by `node_type()`.
+- **`<noscript>` text is shown but cannot be annotated.** The frame displays
+  it, since scripts are off, but the projection excludes it as the
+  specification says. With scripts on it is one raw Text node no tool counts,
+  and excluding it keeps offsets the same either way.
+- **No `<mark>` fallback for browsers without the Highlight API.** The
+  specification lists one, but every target browser has the API, and
+  wrapping ranges in elements would split the Text nodes the projection is
+  mapped to. Such a browser gets an error message instead.
+
+### It is its own workspace
+
+`app/Cargo.toml` carries an empty `[workspace]` table, as the playground of
+pdf_annotation_extractor does. Folded into the parent instead, the root
+`Cargo.lock` would gain leptos and wasm-bindgen, `cargo clippy --all-targets`
+at the root would lint the interface, and the MSRV job would start measuring
+the app's floor rather than the core's.
+
+## Phase 0 findings
+
+Checked on 2026-12-13 in Chromium 152 (the browser pane of the Claude desktop
+app, by hand), and headless in Chrome 159 and Firefox 162. Firefox was driven
+through Marionette, including a real pointer drag through its input pipeline.
+The gate is passed: nothing found calls for a different rendering approach,
+and the Rust DOM layer was not painful enough to reconsider TypeScript.
+
+| Check | Result |
+|---|---|
+| 1. Listeners and highlights driven from the parent while the iframe's scripts are disabled | **Works** in all three. `selectionchange` and `pointerup` registered on the iframe document from the app fire for a real drag. The page's own scripts never run (Quarto's Bootstrap never defines `window.bootstrap`), and ranges registered in the iframe's `CSS.highlights` paint. |
+| 2. `::highlight()` paints MathML text | **Partly.** Identifiers, numbers and most operators take the highlight in both engines. Stretchy and large operators do not: Chromium leaves them unpainted, Firefox paints them in the selection colour. A browser bug, reproduced without the app in [`escalations/mathml-highlight`](../escalations/mathml-highlight/). The specification's fallback applies in phase 2: style the whole `<math>` element, and keep MathML out of the highlight ranges. A shadow-DOM container would hit the same painting code, so this is no reason to leave the iframe. |
+| 3. Quarto's MathML carries `<annotation encoding="application/x-tex">` | **Yes**, for 16 of 16 formulas in `tests/quarto`, rendered by Quarto 1.8.27. Display math has `display="block"`. Its TeX starts and ends with a newline, which the Markdown export will trim. |
+| 4. Which `web-sys` bindings the Highlight API needs | **None usable as they are.** `Highlight` and `HighlightRegistry` exist only behind `--cfg=web_sys_unstable_apis`, and `web_sys::css::highlights()` is the app's own registry, not the iframe's. A small `wasm_bindgen` extern block in `dom.rs` reaches the iframe's `CSS.highlights` and constructs `Highlight` with the iframe's constructor, with no unstable cfg. `caretPositionFromPoint`, for hit-testing, is stable in `web-sys` (feature `CaretPosition`). |
+
+Further findings:
+
+- **The projection agrees across engines.** The same selections give the same
+  code-point offsets in Chromium and Firefox: 1466 code points from 231 Text
+  nodes for the Quarto sample.
+- **"Every child of `<semantics>` except the first" means the first element.**
+  Pretty-printed MathML puts a whitespace Text node first, and taken literally
+  the rule would keep that and drop the formula.
+- **A grapheme cluster can span elements.** Pandoc writes `\hat{p}` as
+  `<mover><mi>p</mi><mo accent="true">̂</mo></mover>`: U+0302 alone in its own
+  element. Snapping to graphemes over the projection rather than per Text node
+  handles it.
+- **Selections widen as designed.** A selection ending inside `O(1/n)` takes
+  the whole formula, and one across a display formula takes all of it. The
+  quote of the first is the specification's own example, "the value converges
+  at rate O(1/n)".
+- **Two snags in the Rust DOM layer, both small.** Methods cannot be added to
+  `web_sys::Window` (orphan rule), so the iframe's window is viewed through a
+  local extern type. And objects from the iframe's realm fail `instanceof`,
+  which `dyn_into` relies on, so they are cast with `unchecked_into` after a
+  `typeof` check.
+- **Quarto's self-contained output is mostly head.** The sample is 1.2 MB, of
+  which 24 KB is `<body>`; nine scripts and three style sheets are inlined,
+  which is what the projection's exclusions are for.
