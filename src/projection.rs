@@ -86,6 +86,39 @@ impl Span {
     }
 }
 
+/// How many of `spans` cover each stretch of text: every stretch at least
+/// one covers, in order, with that count, next to each other only where the
+/// count changes. Spans that merely touch do not overlap.
+///
+/// Where annotations overlap, their highlights show darker, as strokes of a
+/// translucent highlighter do where they cross, so that a word annotated
+/// inside an annotated paragraph can be seen: the interface paints each
+/// count in its own colour.
+pub fn coverage(spans: &[Span]) -> Vec<(Span, usize)> {
+    let mut edges: Vec<(usize, isize)> = Vec::with_capacity(spans.len() * 2);
+    for span in spans.iter().filter(|span| !span.is_empty()) {
+        edges.push((span.start, 1));
+        edges.push((span.end, -1));
+    }
+    edges.sort_unstable();
+    let mut stretches: Vec<(Span, usize)> = Vec::new();
+    let (mut depth, mut from) = (0isize, 0);
+    for (at, change) in edges {
+        // Only a stretch with text counts: where one span ends and another
+        // starts, or two start together, nothing lies between the edges.
+        if depth > 0 && at > from {
+            let count = depth as usize;
+            match stretches.last_mut() {
+                Some((last, same)) if last.end == from && *same == count => last.end = at,
+                _ => stretches.push((Span::new(from, at), count)),
+            }
+        }
+        depth += change;
+        from = at;
+    }
+    stretches
+}
+
 /// How many code points apart the byte offsets in `Projection::marks` are.
 ///
 /// Converting an offset scans at most this many characters. Indexing every
@@ -486,5 +519,51 @@ mod tests {
             Span::new(1, 2).split_around(std::iter::empty()),
             vec![Span::new(1, 2)]
         );
+    }
+
+    #[test]
+    fn coverage_counts_the_spans_over_each_stretch() {
+        // A word annotated inside an annotated paragraph.
+        assert_eq!(
+            coverage(&[Span::new(0, 10), Span::new(3, 5)]),
+            vec![
+                (Span::new(0, 3), 1),
+                (Span::new(3, 5), 2),
+                (Span::new(5, 10), 1)
+            ]
+        );
+        // Two annotations on the same words, and a third across them.
+        assert_eq!(
+            coverage(&[Span::new(2, 6), Span::new(2, 6), Span::new(4, 9)]),
+            vec![
+                (Span::new(2, 4), 2),
+                (Span::new(4, 6), 3),
+                (Span::new(6, 9), 1)
+            ]
+        );
+        // Given in any order, with a gap between.
+        assert_eq!(
+            coverage(&[Span::new(20, 25), Span::new(0, 5), Span::new(3, 8)]),
+            vec![
+                (Span::new(0, 3), 1),
+                (Span::new(3, 5), 2),
+                (Span::new(5, 8), 1),
+                (Span::new(20, 25), 1)
+            ]
+        );
+    }
+
+    #[test]
+    fn spans_that_touch_do_not_overlap() {
+        // One stretch covered once, not two, and nothing darker between.
+        assert_eq!(
+            coverage(&[Span::new(0, 5), Span::new(5, 9)]),
+            vec![(Span::new(0, 9), 1)]
+        );
+        assert_eq!(
+            coverage(&[Span::new(4, 4), Span::new(1, 2)]),
+            vec![(Span::new(1, 2), 1)]
+        );
+        assert_eq!(coverage(&[]), vec![]);
     }
 }

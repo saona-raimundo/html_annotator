@@ -42,7 +42,7 @@ pub use model::{
 };
 
 pub mod projection;
-pub use projection::{Projection, Span};
+pub use projection::{Projection, Span, coverage};
 
 pub mod outline;
 pub use outline::{Formula, Heading, Math, Outline, Piece};

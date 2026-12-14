@@ -10,6 +10,7 @@ page.
   *Highlight*. An empty comment saves a plain highlight (F2).
 - **Click** a highlight: a popover lists every annotation at that point, each
   with *Edit* and *Delete*. Delete asks once more before it deletes (F3).
+  Where annotations overlap, the highlight is darker.
 - **The sidebar** lists every annotation in document order under its
   nearest heading, with the quote and the comment. Clicking one brings it
   into view and puts it in focus; an annotation whose text is gone is listed
@@ -102,6 +103,17 @@ so it cannot be checked there.
   formula, operators included. A part of one is marked on the largest of its
   elements the part covers, `<msub>` rather than its base and script, so
   that the part is a few boxes of colour, not one per glyph.
+- **Where annotations overlap, they show darker.** A word annotated inside
+  an annotated paragraph would otherwise not show, since one highlight paints
+  the union of its ranges. The core's `coverage` counts the annotations over
+  each stretch, and each count has its shade: a translucent yellow, more
+  opaque and warmer for two, three, and four or more, as highlighter strokes
+  are darker where they cross. Each shade is a highlight of its own, so
+  that the shades never stack on the browser's terms, and a formula's mark
+  carries its shade as its value; inside native MathML the largest elements
+  covered alike are marked, and an element without text, a space, takes the
+  shade it stands inside, leaving no gap. What is in focus has one shade,
+  over the others.
 - **A selection inside one MathML formula quotes that part of it.** The
   specification made formulas atomic until the first review, when a reader
   wanted to comment on the summand of a display formula alone. It now says

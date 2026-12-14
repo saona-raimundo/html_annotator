@@ -913,6 +913,64 @@ async fn part_of_a_display_formula_is_annotated_and_exported_as_tex() {
     forget_everything();
 }
 
+/// Highlight `from` .. `to` through the menu.
+async fn highlight(
+    app: &Mounted<impl Sized>,
+    window: &Window,
+    document: &Document,
+    from: &str,
+    to: &str,
+) {
+    let before = app.count(".sidebar .entry");
+    select_text(window, document, from, to);
+    until("the menu", || app.has(".overlay.menu")).await;
+    app.press(".overlay.menu", "Highlight");
+    until("the entry", || app.count(".sidebar .entry") == before + 1).await;
+}
+
+#[wasm_bindgen_test]
+async fn an_annotation_inside_another_shows_darker() {
+    let app = mount().await;
+    let (window, document) = app.open("toy.html", DOCUMENT).await;
+
+    // A sentence, then a word inside it: the word in the second shade, the
+    // sentence on either side of it in the first.
+    highlight(&app, &window, &document, "Let the", "finite.").await;
+    highlight(&app, &window, &document, "alphabet", "alphabet").await;
+    assert_eq!(painted(&window, "html-annotator-2"), 1);
+    assert_eq!(painted(&window, "html-annotator"), 2);
+
+    // A formula, then a part of it: the part in the second shade.
+    highlight(&app, &window, &document, "O(1/n)", "O(1/n)").await;
+    highlight(&app, &window, &document, "1/n", "1/n").await;
+    let formula = document.query_selector("math").unwrap().unwrap();
+    assert_eq!(formula.get_attribute("data-html-annotator"), None);
+    let marks = formula.query_selector_all("[data-html-annotator]").unwrap();
+    let shades: Vec<(String, String)> = (0..marks.length())
+        .map(|i| {
+            let mark: Element = marks.get(i).unwrap().unchecked_into();
+            (
+                mark.text_content().unwrap_or_default(),
+                mark.get_attribute("data-html-annotator")
+                    .unwrap_or_default(),
+            )
+        })
+        .collect();
+    let expected = [
+        ("O", "1"),
+        ("(", "1"),
+        ("1", "2"),
+        ("/", "2"),
+        ("n", "2"),
+        (")", "1"),
+    ];
+    assert_eq!(
+        shades,
+        expected.map(|(text, shade)| (text.to_string(), shade.to_string()))
+    );
+    forget_everything();
+}
+
 // ------------------------------------------------------------- the sidebar
 
 /// How wide the sidebar and the frame beside it are drawn.

@@ -153,6 +153,11 @@ Also, we try to adhere to the [Conventional Commits specification](https://www.c
     are kept in this browser.
   - The interface tests let the app of the test before finish what it had
     scheduled before they clear what this browser keeps.
+  - Where annotations overlap, their highlights show darker, in four
+    shades: one, two, three, four or more annotations. The core counts them
+    (`coverage`); prose is painted with one highlight per shade, and a
+    formula's marks carry their shade, down to the largest MathML elements
+    covered alike.
 - The phase 0 spike in `app/`, with its findings in `app/README.md`. The
   interface replaced it in phase 3.
 - The first fixture family, `tests/quarto`, from phase 0.

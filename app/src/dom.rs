@@ -22,7 +22,7 @@
 use std::sync::Arc;
 
 use html_annotator::mathml::{self, ATTRIBUTES};
-use html_annotator::{Heading, Outline, Projection, Span};
+use html_annotator::{Heading, Outline, Projection, Span, coverage};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use web_sys::{Document, Element, Event, EventTarget, Node, Range, Text, Window};
@@ -651,53 +651,70 @@ impl Formula {
             .map_or(self.span, |part| part.span)
     }
 
-    /// Mark with `attribute` what `spans` cover of this formula: the element
-    /// when they cover all of it. Of native MathML they may cover a part,
-    /// by whole tokens, and then the largest of its elements they cover are
-    /// marked, each but not inside another: one mark is one box of colour.
-    fn mark(&self, attribute: &str, spans: &[Span]) -> Result<(), JsValue> {
+    /// Mark what the spans of `layer` cover of this formula, with the shade
+    /// of how many cover it as the attribute's value: on the element when
+    /// they cover all of it alike. Of native MathML they may cover a part,
+    /// by whole tokens, or one part more often than another, and then the
+    /// largest of its elements covered alike are marked, each but not inside
+    /// another: one mark is one box of one shade.
+    fn mark(&self, layer: Layer, spans: &[Span]) -> Result<(), JsValue> {
+        let attribute = layer.attribute();
+        let set = |element: &Element, shade: Option<usize>| match shade {
+            Some(shade) => element.set_attribute(attribute, &shade.to_string()),
+            None => element.remove_attribute(attribute),
+        };
+        let inside = |span: &Span| {
+            let start = span.start.max(self.span.start);
+            Span::new(start, span.end.min(self.span.end).max(start))
+        };
         let mathml = self
             .mathml
             .as_ref()
             .filter(|_| self.notation == Notation::MathMl);
         let Some(mathml) = mathml else {
-            self.element
-                .toggle_attribute_with_force(attribute, !spans.is_empty())?;
-            return Ok(());
+            // Whole, in the shade of the most spans over any of it.
+            let inside: Vec<Span> = spans.iter().map(inside).collect();
+            let darkest = shaded(layer, &inside)
+                .into_iter()
+                .map(|(_, shade)| shade)
+                .max();
+            return set(&self.element, darkest);
         };
-        let covered = merged(
-            spans
+        let stretches = shaded(
+            layer,
+            &spans
                 .iter()
-                .map(|span| {
-                    let start = span.start.max(self.span.start);
-                    let end = span.end.min(self.span.end).max(start);
-                    mathml.snap(Span::new(start, end))
-                })
-                .collect(),
+                .map(|span| mathml.snap(inside(span)))
+                .collect::<Vec<_>>(),
         );
-        let covers = |span: Span| {
-            !span.is_empty()
-                && covered
-                    .iter()
-                    .any(|c| c.start <= span.start && span.end <= c.end)
+        // The shade of all of `span`, if all of it is in one. An element
+        // without text, a space, takes the shade it stands inside, so that
+        // it leaves no gap between the shaded elements around it.
+        let alike = |span: Span| {
+            stretches
+                .iter()
+                .find(|(stretch, _)| match span.is_empty() {
+                    true => stretch.start < span.start && span.start < stretch.end,
+                    false => stretch.start <= span.start && span.end <= stretch.end,
+                })
+                .map(|&(_, shade)| shade)
         };
-        let whole = covers(self.span);
-        self.element.toggle_attribute_with_force(attribute, whole)?;
-        // Whether each open element, or one around it, is covered.
+        let whole = alike(self.span);
+        set(&self.element, whole)?;
+        // Whether each open element, or one around it, is marked.
         let mut open: Vec<(usize, bool)> = Vec::new();
         for part in &self.parts {
             while open.last().is_some_and(|&(depth, _)| depth >= part.depth) {
                 open.pop();
             }
             if part.element.is_same_node(Some(&self.element)) {
-                open.push((part.depth, whole));
+                open.push((part.depth, whole.is_some()));
                 continue;
             }
-            let around = whole || open.last().is_some_and(|&(_, covered)| covered);
-            let covered = covers(part.span);
-            part.element
-                .toggle_attribute_with_force(attribute, covered && !around)?;
-            open.push((part.depth, around || covered));
+            let around = whole.is_some() || open.last().is_some_and(|&(_, marked)| marked);
+            let count = alike(part.span).filter(|_| !around);
+            set(&part.element, count)?;
+            open.push((part.depth, around || count.is_some()));
         }
         Ok(())
     }
@@ -734,21 +751,6 @@ impl Formula {
             boxes
         }
     }
-}
-
-/// `spans` in order, those that overlap or touch made one, the empty ones
-/// left out.
-fn merged(mut spans: Vec<Span>) -> Vec<Span> {
-    spans.retain(|span| !span.is_empty());
-    spans.sort();
-    let mut merged: Vec<Span> = Vec::new();
-    for span in spans {
-        match merged.last_mut() {
-            Some(last) if span.start <= last.end => last.end = last.end.max(span.end),
-            _ => merged.push(span),
-        }
-    }
-    merged
 }
 
 /// The MathML of `parts` as the core reads it, with the attributes that
@@ -1087,15 +1089,29 @@ pub enum Layer {
 }
 
 impl Layer {
-    /// Its name in `CSS.highlights` and in `::highlight()`.
-    pub fn highlight(self) -> &'static str {
+    /// How many shades it has: one for each count of its spans over a
+    /// stretch of text, the last for that many or more.
+    pub fn shades(self) -> usize {
         match self {
-            Layer::Annotations => "html-annotator",
-            Layer::Focus => "html-annotator-focus",
+            Layer::Annotations => SHADES.len(),
+            Layer::Focus => 1,
         }
     }
 
-    /// The attribute that marks a formula as highlighted on this layer.
+    /// The name in `CSS.highlights` and in `::highlight()` of its shade for
+    /// text that `count` of its spans cover.
+    pub fn highlight(self, count: usize) -> &'static str {
+        match (self, count.clamp(1, self.shades())) {
+            (Layer::Annotations, 1) => "html-annotator",
+            (Layer::Annotations, 2) => "html-annotator-2",
+            (Layer::Annotations, 3) => "html-annotator-3",
+            (Layer::Annotations, _) => "html-annotator-4",
+            (Layer::Focus, _) => "html-annotator-focus",
+        }
+    }
+
+    /// The attribute that marks a formula as highlighted on this layer, its
+    /// value the count that `highlight` takes.
     pub fn attribute(self) -> &'static str {
         match self {
             Layer::Annotations => "data-html-annotator",
@@ -1111,7 +1127,38 @@ impl Layer {
     }
 }
 
-/// The styles of both layers, prose and formulas alike.
+/// The annotations' shades, for text that one, two, three, or four or more
+/// of them cover: a translucent yellow, more opaque and warmer each time, as
+/// highlighter strokes are darker where they cross. A word annotated inside
+/// an annotated paragraph shows. Distinct from the focus over them.
+const SHADES: [&str; 4] = [
+    "rgb(255 200 0 / 0.5)",
+    "rgb(255 180 0 / 0.65)",
+    "rgb(255 160 0 / 0.78)",
+    "rgb(255 140 0 / 0.88)",
+];
+
+/// `coverage` of `spans` in the shades of `layer`: a count past its last
+/// shade is that shade, and stretches side by side in one shade are one.
+fn shaded(layer: Layer, spans: &[Span]) -> Vec<(Span, usize)> {
+    let mut stretches: Vec<(Span, usize)> = Vec::new();
+    for (stretch, count) in coverage(spans) {
+        let shade = count.min(layer.shades());
+        match stretches.last_mut() {
+            Some((last, same)) if last.end == stretch.start && *same == shade => {
+                last.end = stretch.end;
+            }
+            _ => stretches.push((stretch, shade)),
+        }
+    }
+    stretches
+}
+
+/// The colour of what is in focus, over the shades.
+const FOCUS: &str = "rgb(255 120 0 / 0.55)";
+
+/// The styles of both layers, prose and formulas alike: each shade of the
+/// annotations, then the focus.
 ///
 /// Background colour only: Firefox paints neither `text-decoration` nor
 /// `text-shadow` on a highlight yet. A formula is marked on the boxes that
@@ -1120,20 +1167,25 @@ impl Layer {
 /// boxes are as wide as the formula. A part of a MathML formula is marked on
 /// its own elements, whose boxes are as wide as they are. KaTeX named its
 /// boxes `base` until 0.19, and `katex-base` since.
-const STYLE: &str = "
-::highlight(html-annotator) { background-color: rgb(255 200 0 / 0.5); }
-::highlight(html-annotator-focus) { background-color: rgb(255 120 0 / 0.55); }
-math[data-html-annotator] > *,
-math [data-html-annotator],
-.katex[data-html-annotator] > .katex-html > :is(.base, .katex-base),
-mjx-container[data-html-annotator] > :is(mjx-math, svg),
-span.math[data-html-annotator] { background-color: rgb(255 200 0 / 0.5); }
-math[data-html-annotator-focus] > *,
-math [data-html-annotator-focus],
-.katex[data-html-annotator-focus] > .katex-html > :is(.base, .katex-base),
-mjx-container[data-html-annotator-focus] > :is(mjx-math, svg),
-span.math[data-html-annotator-focus] { background-color: rgb(255 120 0 / 0.55); }
-";
+fn stylesheet() -> String {
+    let mut css = String::new();
+    let mut shade = |layer: Layer, count: usize, color: &str| {
+        let mark = format!("[{}=\"{count}\"]", layer.attribute());
+        css.push_str(&format!(
+            "::highlight({}) {{ background-color: {color}; }}\n\
+             math{mark} > *,\nmath {mark},\n\
+             .katex{mark} > .katex-html > :is(.base, .katex-base),\n\
+             mjx-container{mark} > :is(mjx-math, svg),\n\
+             span.math{mark} {{ background-color: {color}; }}\n",
+            layer.highlight(count)
+        ));
+    };
+    for (i, color) in SHADES.iter().enumerate() {
+        shade(Layer::Annotations, i + 1, color);
+    }
+    shade(Layer::Focus, 1, FOCUS);
+    css
+}
 
 /// Paints highlights into one document.
 pub struct Painter {
@@ -1156,7 +1208,7 @@ impl Painter {
             ));
         }
         let style = document.create_element("style")?;
-        style.set_text_content(Some(STYLE));
+        style.set_text_content(Some(&stylesheet()));
         let parent: Node = match document.head() {
             Some(head) => head.into(),
             None => document
@@ -1171,29 +1223,37 @@ impl Painter {
         })
     }
 
-    /// Show `spans` on `layer`, replacing whatever it showed before.
+    /// Show `spans` on `layer`, replacing whatever it showed before, each
+    /// stretch in the shade of how many of them cover it (`shaded`).
     ///
-    /// Prose is painted with the Highlight API. Formulas are marked with the
-    /// layer's attribute instead, whole or, native MathML, in part
-    /// (`Formula::mark`), and left out of the highlight ranges, so that none
-    /// is painted half in one way and half in another.
+    /// Prose is painted with the Highlight API, one highlight per shade.
+    /// Formulas are marked with the layer's attribute instead, whole or,
+    /// native MathML, in part (`Formula::mark`), and left out of the
+    /// highlight ranges, so that none is painted half in one way and half in
+    /// another.
     pub fn paint(&self, page: &Page, layer: Layer, spans: &[Span]) -> Result<(), JsValue> {
-        let ranges: Vec<Range> = spans
-            .iter()
-            .flat_map(|span| span.split_around(page.formula_spans()))
-            .filter_map(|piece| page.range_of(&self.document, piece))
-            .collect();
+        let mut shades: Vec<Vec<Range>> = vec![Vec::new(); layer.shades()];
+        for (stretch, shade) in shaded(layer, spans) {
+            let ranges = stretch
+                .split_around(page.formula_spans())
+                .into_iter()
+                .filter_map(|piece| page.range_of(&self.document, piece));
+            shades[shade - 1].extend(ranges);
+        }
         let registry = registry(&self.window)
             .ok_or_else(|| JsValue::from_str("the highlight registry went away"))?;
-        registry.delete(layer.highlight());
-        if !ranges.is_empty() {
-            let highlight = self.highlight(&ranges)?;
-            js_sys::Reflect::set(
-                &highlight,
-                &JsValue::from_str("priority"),
-                &JsValue::from(layer.priority()),
-            )?;
-            registry.set(layer.highlight(), &highlight);
+        for (i, ranges) in shades.iter().enumerate() {
+            let name = layer.highlight(i + 1);
+            registry.delete(name);
+            if !ranges.is_empty() {
+                let highlight = self.highlight(ranges)?;
+                js_sys::Reflect::set(
+                    &highlight,
+                    &JsValue::from_str("priority"),
+                    &JsValue::from(layer.priority()),
+                )?;
+                registry.set(name, &highlight);
+            }
         }
 
         for formula in &page.formulas {
@@ -1202,7 +1262,7 @@ impl Painter {
                 .copied()
                 .filter(|span| span.overlaps(formula.span))
                 .collect();
-            formula.mark(layer.attribute(), &touching)?;
+            formula.mark(layer, &touching)?;
         }
         Ok(())
     }
@@ -1225,10 +1285,18 @@ impl Painter {
         js_sys::Reflect::construct(constructor, &arguments)
     }
 
-    /// How many ranges `layer` paints, for tests and diagnostics.
+    /// How many ranges `layer` paints, in all its shades, for tests and
+    /// diagnostics.
     pub fn painted(&self, layer: Layer) -> u32 {
+        (1..=layer.shades())
+            .map(|count| self.painted_in(layer, count))
+            .sum()
+    }
+
+    /// How many ranges `layer` paints in its shade for `count` spans.
+    pub fn painted_in(&self, layer: Layer, count: usize) -> u32 {
         registry(&self.window)
-            .map(|registry| registry.get(layer.highlight()))
+            .map(|registry| registry.get(layer.highlight(count)))
             .and_then(|highlight| js_sys::Reflect::get(&highlight, &JsValue::from_str("size")).ok())
             .and_then(|size| size.as_f64())
             .map_or(0, |size| size as u32)

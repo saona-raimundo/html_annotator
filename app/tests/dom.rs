@@ -434,6 +434,137 @@ async fn focus_is_a_layer_of_its_own() {
     assert_eq!(painter.painted(Layer::Focus), 0);
 }
 
+/// How light a CSS colour, `rgb(…)` or `rgba(…)`, looks over white: the sum
+/// of its channels once composited, 765 for white itself.
+fn lightness(color: &str) -> f64 {
+    let numbers: Vec<f64> = color
+        .split(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .filter_map(|part| part.parse().ok())
+        .collect();
+    let alpha = numbers.get(3).copied().unwrap_or(1.0);
+    numbers[..3]
+        .iter()
+        .map(|channel| 255.0 - alpha * (255.0 - channel))
+        .sum()
+}
+
+/// The background colour the frame's stylesheets give `selector`.
+fn rule_background(document: &Document, selector: &str) -> Option<String> {
+    let get = |object: &JsValue, key: &str| js_sys::Reflect::get(object, &JsValue::from_str(key));
+    let sheets = js_sys::Array::from(&get(document, "styleSheets").ok()?);
+    for sheet in sheets.iter() {
+        let Ok(rules) = get(&sheet, "cssRules") else {
+            continue;
+        };
+        for rule in js_sys::Array::from(&rules).iter() {
+            if get(&rule, "selectorText").ok()?.as_string().as_deref() == Some(selector) {
+                return get(&get(&rule, "style").ok()?, "backgroundColor")
+                    .ok()?
+                    .as_string();
+            }
+        }
+    }
+    None
+}
+
+#[wasm_bindgen_test]
+async fn where_annotations_overlap_they_show_darker() {
+    // The sentence is 0..32, and "converges" 10..19 inside it.
+    let f = Fixture::body("<p>The value converges at rate one.</p>").await;
+    let page = f.page();
+    assert_eq!(page.projection.as_str(), "The value converges at rate one.");
+    let painter = Painter::install(&f.window, &f.document).unwrap();
+    let (sentence, word) = (Span::new(0, 32), Span::new(10, 19));
+
+    // The word in the second shade, the sentence on either side in the first.
+    painter
+        .paint(&page, Layer::Annotations, &[sentence, word])
+        .unwrap();
+    assert_eq!(painter.painted_in(Layer::Annotations, 1), 2);
+    assert_eq!(painter.painted_in(Layer::Annotations, 2), 1);
+    // A third over the word, darker still; and no darker than four.
+    painter
+        .paint(&page, Layer::Annotations, &[sentence, word, word])
+        .unwrap();
+    assert_eq!(painter.painted_in(Layer::Annotations, 2), 0);
+    assert_eq!(painter.painted_in(Layer::Annotations, 3), 1);
+    painter
+        .paint(&page, Layer::Annotations, &[sentence; 6])
+        .unwrap();
+    assert_eq!(painter.painted_in(Layer::Annotations, 4), 1);
+    assert_eq!(painter.painted(Layer::Annotations), 1);
+
+    // Each shade darker than the one before.
+    let shades: Vec<f64> = (1..=4)
+        .map(|count| {
+            let selector = format!("::highlight({})", Layer::Annotations.highlight(count));
+            lightness(&rule_background(&f.document, &selector).unwrap())
+        })
+        .collect();
+    assert!(
+        shades.windows(2).all(|pair| pair[1] < pair[0]),
+        "{shades:?}"
+    );
+
+    // What is in focus is in focus once, however many say so.
+    painter
+        .paint(&page, Layer::Focus, &[sentence, word])
+        .unwrap();
+    assert_eq!(painter.painted(Layer::Focus), 1);
+}
+
+#[wasm_bindgen_test]
+async fn where_annotations_overlap_in_a_formula_it_shows_darker() {
+    // X_i = a, at 0..4, with a space after the equals sign: all of it
+    // annotated, and X_i once more.
+    let f = Fixture::body(
+        "<p><math><msub><mi>X</mi><mi>i</mi></msub><mo>=</mo><mspace width='1em'></mspace><mi>a</mi></math></p>",
+    )
+    .await;
+    let page = f.page();
+    let painter = Painter::install(&f.window, &f.document).unwrap();
+    let shade = |selector: &str, i: u32| {
+        f.element(selector, i)
+            .get_attribute(Layer::Annotations.attribute())
+    };
+    painter
+        .paint(
+            &page,
+            Layer::Annotations,
+            &[Span::new(0, 4), Span::new(0, 2)],
+        )
+        .unwrap();
+    // Not one shade all over, so not marked as a whole: its parts are.
+    assert_eq!(shade("math", 0), None);
+    assert_eq!(shade("msub", 0).as_deref(), Some("2"));
+    assert_eq!(shade("mo", 0).as_deref(), Some("1"));
+    assert_eq!(shade("mi", 2).as_deref(), Some("1"));
+    // Inside the subscript, nothing more: it is one box.
+    assert_eq!(shade("mi", 0), None);
+    // The space between shaded elements is shaded too, leaving no gap.
+    assert_eq!(shade("mspace", 0).as_deref(), Some("1"));
+    let background = |selector: &str| {
+        let style = f
+            .window
+            .get_computed_style(&f.element(selector, 0))
+            .unwrap()
+            .unwrap();
+        lightness(&style.get_property_value("background-color").unwrap())
+    };
+    assert!(background("msub") < background("mo"));
+
+    // All of it twice: the formula as a whole, in the second shade.
+    painter
+        .paint(
+            &page,
+            Layer::Annotations,
+            &[Span::new(0, 4), Span::new(0, 4)],
+        )
+        .unwrap();
+    assert_eq!(shade("math", 0).as_deref(), Some("2"));
+    assert_eq!(shade("msub", 0), None);
+}
+
 #[wasm_bindgen_test]
 async fn painting_leaves_the_projection_alone() {
     // The stylesheet goes into <head> and the marks are attributes: neither
