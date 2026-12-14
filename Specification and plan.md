@@ -1,0 +1,219 @@
+# HTML annotator: specification and plan
+
+*Working name. Draft, 2026-10-11; revised 2026-12-13 after a conformance review against the W3C Recommendation and narrowing math to MathML.*
+
+## Summary
+
+A static, client-side web app for annotating HTML documents the way one annotates PDFs. You open a local HTML file (for example a compiled Quarto report from a collaborator), highlight passages, attach comments, and export them, either as a standard W3C Web Annotation file or as a human-readable Markdown list. Nothing leaves the browser: no server, no account, no network requests.
+
+It is the HTML sibling of `pdf_annotation_extractor`. That tool extracts annotations someone already made in a PDF; this one creates them on HTML and extracts them in the same spirit.
+
+## Hard constraints
+
+| Constraint | Meaning |
+|---|---|
+| Static hosting | Deployable to GitHub Pages; all logic runs client-side. |
+| Local and offline | No network requests after the page loads. Documents and annotations never leave the machine. |
+| Native W3C model | Annotations are stored, imported and exported in the W3C Web Annotation Data Model (2017 Recommendation). No internal model that needs an adapter. |
+
+Every feature below maps onto standard constructs. The one place v1 knowingly bends the Recommendation is the fallback `target.source` for documents without a canonical URL (see Open decisions), because a local file has no dereferenceable IRI.
+
+## Functional scope (v1)
+
+| ID | Feature | Behaviour |
+|---|---|---|
+| F1 | Open document | File picker or drag-and-drop of an `.html` file, rendered in a sandboxed iframe. |
+| F2 | Highlight with comment | Selecting text shows a floating "Comment" button. It opens an editor, and saving creates an annotation. Saving with an empty comment creates a plain highlight. |
+| F3 | Popup | Clicking a highlight opens a popover with its comment, plus edit and delete. Where highlights overlap, the popover lists every annotation at that point. |
+| F4 | Sidebar | Lists all annotations in document order, showing nearest heading, quoted excerpt and comment. Clicking an entry scrolls to it and flashes the highlight. Annotations that cannot be anchored appear in a separate "Unanchored" group rather than being dropped. |
+| F5 | W3C export | Downloads an `AnnotationCollection` as JSON-LD (`.jsonld`). |
+| F6 | Human-readable export | Markdown in the style of `pdf_annotation_extractor`'s renderer, with copy and download. Math in quotes appears as TeX. |
+| F7 | Import | Loads a JSON-LD file (a single annotation, an array, or a collection), re-anchors it, and merges by `id`. A collaborator's notes can be layered onto your own this way. |
+
+Not in v1: threaded replies, real-time collaboration, PDF or image targets, annotation tags or colours, any server sync, and math rendered by MathJax or KaTeX. Such documents still open, but their math gets no special handling; v1 supports math only as native MathML (see Math below).
+
+## Data model
+
+### One annotation
+
+```json
+{
+  "@context": "http://www.w3.org/ns/anno.jsonld",
+  "id": "urn:uuid:6f1c2e8a-3b0d-4c55-9e2a-1d7f0b9c4a21",
+  "type": "Annotation",
+  "motivation": "commenting",
+  "created": "2026-10-11T14:02:11Z",
+  "modified": "2026-10-11T14:05:40Z",
+  "creator": { "id": "urn:uuid:0b6f3c1e-7a42-4f0e-9d4b-5c2e8a1f9e37", "type": "Person", "name": "Rai" },
+  "generator": { "type": "Software", "name": "HTML annotator" },
+  "body": {
+    "type": "TextualBody",
+    "value": "Is this bound tight? The example in §3 suggests otherwise.",
+    "format": "text/plain",
+    "purpose": "commenting",
+    "creator": "urn:uuid:0b6f3c1e-7a42-4f0e-9d4b-5c2e8a1f9e37",
+    "created": "2026-10-11T14:02:11Z"
+  },
+  "target": {
+    "type": "SpecificResource",
+    "source": "ni:///sha-256;f4OxZX_x_FO5LcGBSKHWXfwtSx-j1ncoSt3SABJtkGk",
+    "state": { "type": "TimeState", "sourceDate": "2026-10-10T18:20:00Z" },
+    "selector": [
+      {
+        "type": "TextQuoteSelector",
+        "exact": "the value converges at rate O(1/n)",
+        "prefix": "Under assumption A2, ",
+        "suffix": ". This follows from"
+      },
+      { "type": "TextPositionSelector", "start": 18342, "end": 18376 }
+    ]
+  }
+}
+```
+
+The fields are filled as follows:
+
+- **`id`** is a `urn:uuid` (v4), a valid IRI that needs no server.
+- **`motivation`** is `commenting` when there is a body and `highlighting` when there isn't. A plain highlight has no `body`.
+- **`body`** is a single `TextualBody` with `text/plain`. Markdown in comments can come later via `format: text/markdown` without changing the model.
+- **`creator`** comes from a “Your name” setting kept in `localStorage`. Its `id` is an IRI the user supplies (such as an ORCID) or a `urn:uuid` generated once per browser profile, since an Agent SHOULD have an IRI. The REC says Annotation and Body SHOULD each have exactly one `creator` and one `created`, so the body repeats them. An empty name omits `creator`, which the REC permits.
+- **`generator`** (MAY) names the tool as a `Software` agent, which helps when debugging files from collaborators.
+- **Timestamps** are `xsd:dateTime` in UTC with a trailing `Z`, as the REC requires.
+- **`target`** has type `SpecificResource` (SHOULD). Its `state` is a `TimeState` whose `sourceDate` is the file’s last-modified time, because the REC RECOMMENDS a State alongside a `TextPositionSelector`.
+- **`selector`** holds a `TextQuoteSelector` and a `TextPositionSelector`. The REC says multiple selectors SHOULD select the same content and that a consumer MUST pick one if they differ. `prefix` and `suffix` are always present (empty at the edges of the document), start at 32 code points, and grow until the quote is unique, up to 256.
+
+### Anchoring order
+
+States are processed before selectors, as the REC requires.
+
+1. If the `TimeState` matches the loaded file’s last-modified time, try the `TextPositionSelector` and accept it only if the text at those offsets equals `exact`.
+2. Otherwise search for `exact` and keep the matches whose surrounding text agrees with `prefix` and `suffix`, or every match if none agree. If more than one remains, anchor to all of them, as the REC says a quote with several matches SHOULD be treated, and flag the annotation as ambiguous in the sidebar.
+3. Otherwise repeat the search treating every whitespace run as equal, since Pandoc may re-wrap source lines when a paragraph is edited.
+4. Otherwise (stretch goal) do a fuzzy match.
+5. If all fail, mark the annotation unanchored.
+
+### Text projection
+
+Offsets in a `TextPositionSelector` are counted over a fixed text projection of the document: the `data` of all Text nodes under `<body>`, in document order, excluding `<script>`, `<style>`, `<noscript>` and `<template>`, and excluding every child of a MathML `<semantics>` element except the first (see Math below). Whitespace is kept exactly as in the DOM. The REC’s normalization rule names only removing tags and decoding entities (an earlier draft also asked for whitespace normalization; the Recommendation does not), and raw whitespace matches what DOM-based tools such as Apache Annotator record.
+
+Three further rules from the REC apply to every offset and every quote:
+
+- **Code points (MUST).** Positions and lengths count Unicode code points. DOM `Range` offsets are UTF-16 code units and Rust `&str` indices are UTF-8 bytes, so both layers convert. Math makes this concrete: a character such as 𝒜 (U+1D49C) is two UTF-16 code units.
+- **Grapheme clusters (SHOULD NOT split).** Selection boundaries snap to grapheme boundaries, and so do the cut points of `prefix` and `suffix`.
+- **Logical order (MUST).** DOM order is logical order, so nothing extra is needed.
+
+Tools that count every Text node, script contents included, will compute different positions on the same page, so between tools it is the quote, not the position, that carries an annotation. The projection must be documented precisely and covered by tests, because offsets are only meaningful relative to it.
+
+### Math (MathML)
+
+v1 supports math only as native MathML, as produced by Quarto’s `html-math-method: mathml`. The browser renders it without scripts.
+
+- **Only rendered math counts as text.** MathML Core renders just the first child of `<semantics>`, so the projection skips `<annotation>` and `<annotation-xml>`. Otherwise every quote spanning a formula would also contain its hidden TeX source.
+- **Formulas are atomic.** A selection that starts or ends inside a `<math>` element widens to the whole element, so no quote holds half a formula. This is the same principle as `/ActualText` atomicity in `pdf_annotation_extractor`.
+- **Quotes keep the rendered text.** `exact` holds the formula’s token text in document order (for example `x2+y2` for x² + y²), which is what any DOM-based tool sees.
+- **The Markdown export shows TeX.** Where a quote covers a `<math>` element carrying `<annotation encoding="application/x-tex">`, the export substitutes that TeX inside `$…$`, or `$$…$$` when `display="block"`. It reads the TeX from the loaded document, so unanchored annotations fall back to `exact`.
+- **Highlighting.** If `::highlight()` turns out not to paint MathML text (checked in phase 0), annotated formulas are marked by styling the whole `<math>` element, which atomicity makes straightforward. Wrapping ranges in `<mark>` does not work across MathML structure.
+
+### Collection, the export file
+
+```json
+{
+  "@context": "http://www.w3.org/ns/anno.jsonld",
+  "id": "urn:uuid:a3e1…",
+  "type": "AnnotationCollection",
+  "label": "Annotations on «Document title»",
+  "total": 12,
+  "first": {
+    "id": "urn:uuid:5c7d…",
+    "type": "AnnotationPage",
+    "partOf": "urn:uuid:a3e1…",
+    "startIndex": 0,
+    "items": [ "…annotations…" ]
+  },
+  "last": "urn:uuid:5c7d…"
+}
+```
+
+The REC requires the page to have its own `id`, which the first draft left out. Exports download with the media type the REC gives for this format, `application/ld+json;profile="http://www.w3.org/ns/anno.jsonld"`.
+
+### Human-readable export
+
+The Markdown export follows `pdf_annotation_extractor`'s output, reusing its `Style` conventions where they make sense. Annotations are grouped under the nearest preceding heading, the quote appears as a blockquote (whitespace collapsed for display, math as TeX), and the comment and its creator and date follow it:
+
+```markdown
+# Annotations — Document title
+12 annotations · exported 2026-10-11
+
+## 3. Convergence
+
+> the value converges at rate $O(1/n)$
+
+Is this bound tight? The example in §3 suggests otherwise. — Rai, 2026-10-11
+```
+
+## Architecture
+
+The tool is split into three layers.
+
+**Core crate** (pure Rust, no web dependencies) contains:
+- the model types (serde) and JSON-LD (de)serialization;
+- selector construction from `(projection, start, end)`;
+- anchoring over a projection string;
+- merging by `id`;
+- the Markdown renderer.
+
+All of it is tested natively.
+
+**DOM layer** (`web-sys`) handles everything that touches the rendered page:
+- building the projection from the iframe document, along with a Text-node offset map;
+- converting between `Range` offsets (UTF-16 code units) and projection offsets (code points);
+- widening selections to whole `<math>` elements and to grapheme boundaries;
+- rendering highlights with the CSS Custom Highlight API (`::highlight()`), which leaves the document DOM untouched;
+- hit-testing clicks with `caretPositionFromPoint`.
+
+**UI** uses Leptos 0.8 CSR with trunk and just. It follows the existing playground conventions and deploys through `pages.yml`.
+
+The alternative is TypeScript with `@annotator/dom` from Apache Annotator, which would mean less anchoring code to write. It would, however, split the stack and the testing discipline. Rust is recommended, and the spike in phase 0 will show whether the DOM layer is painful enough to reconsider.
+
+## Technical decisions and risks
+
+| Topic | Decision / risk |
+|---|---|
+| Rendering sandbox | The iframe uses `srcdoc` with `sandbox="allow-same-origin"` and no `allow-scripts`: the app can read and highlight the DOM, and the page’s own scripts never run. MathML needs no scripts, so this is the default. A “Run page scripts” toggle, off by default, adds `allow-scripts` for interactive extras such as tabsets; with both flags set, page scripts can reach the app, so it is for trusted files only. Everything is driven from outside the iframe: selection listeners, the iframe’s highlight registry and an injected `::highlight()` stylesheet. |
+| Self-contained input | A single picked file cannot load its sibling `*_files/` folder. Ask collaborators for `embed-resources: true`, or use SingleFile saves. Opening a whole folder is a stretch goal. |
+| Math | Settled for v1 by supporting MathML only (see Math above). Still to confirm in phase 0: that Quarto’s MathML output carries the TeX annotation, and whether `::highlight()` paints MathML text. |
+| Highlight API | Enabled by default in Firefox since 140 (June 2025), and supported in Chrome and Safari. Firefox does not yet support `text-decoration` or `text-shadow` on highlights, so use `background-color` only. In `web-sys` the bindings may require the `web_sys_unstable_apis` cfg, which touches the `-D warnings` and MSRV jobs; a small `wasm-bindgen` extern block avoids that. Fallback for prose: wrapping ranges in `<mark>`. |
+| Late DOM changes | With scripts off, the DOM is static after `load`, so v1 needs no re-anchoring. `MutationObserver` re-anchoring becomes a stretch goal tied to the “Run page scripts” toggle. |
+| Offline use | Trunk output needs HTTP for `.wasm`, so it won't run from `file://`. The GitHub Pages copy works offline only after a first visit with a service worker, which is a stretch goal. |
+| Re-rendered documents | When a collaborator recompiles, the file hash, the `source` and the `TimeState` all change, so anchoring falls through to the quote. Quote with prefix and suffix survives small edits, and whitespace-insensitive matching covers re-wrapped lines. The app warns on a `source` mismatch but still anchors. |
+| `localStorage` | Optional autosave keyed by document hash. It never replaces explicit export. |
+
+## Testing
+
+- **Fixture corpus.** Quarto HTML rendered with `embed-resources: true` and `html-math-method: mathml`, SingleFile saves and plain HTML, each paired with an `expected.json`. Cover inline and display math, characters outside the BMP, and a deliberately ambiguous quote. Nothing is allowlisted, the same discipline as in `pdf_annotation_extractor`.
+- **Schema validation.** CI validates every exported file against the JSON schemas in `w3c/web-annotation-tests`.
+- **Round-trip.** Export, import, then export again must give identical output, apart from timestamps.
+- **Re-anchoring.** Two versions of the same Quarto document with small edits; annotations made on v1 must anchor on v2.
+- **Core logic.** Unit tests on projection strings in native Rust. DOM-layer tests run with `wasm-bindgen-test` in a headless browser.
+
+## Plan
+
+Estimates are in focused working days.
+
+| Phase | Work | Estimate |
+|---|---|---|
+| 0. Spike | Leptos page that loads an HTML file into a script-disabled iframe and logs both selectors for a selection. Check four things: that listeners and highlights driven from the parent work while the iframe’s scripts are disabled; that `::highlight()` paints MathML text in Firefox and Chrome; that Quarto’s MathML output carries `<annotation encoding="application/x-tex">`; and which `web-sys` bindings the Highlight API needs. | 1 |
+| 1. Core crate | Model types, serde round-trip against the W3C sample annotations, code-point and grapheme handling, selector creation with unique prefix and suffix, anchoring (State check, multiple matches, whitespace-insensitive search), `ni:` hashing, merge, unit tests. | 3 |
+| 2. DOM layer | Projection and offset map from the iframe DOM including the MathML rules, UTF-16↔code-point conversion, widening selections for math and graphemes, highlight rendering with the math fallback, hit-testing. | 2 |
+| 3. UI | Selection button, comment editor, popover (F3), sidebar with unanchored group (F4), edit and delete. | 2–3 |
+| 4. Import and export | Collection export (F5), Markdown export with TeX substitution (F6), import and merge (F7). | 1–1.5 |
+| 5. Fixtures and CI | Corpus, schema validation, round-trip and re-anchoring tests, `pages.yml` deploy. | 1–2 |
+| **v1 total** | | **10–12.5** |
+| 6. Stretch | Fuzzy anchoring, service worker for offline use, folder open, saving the HTML back with annotations embedded as `<script type="application/ld+json">` (still pure W3C data), a script-enabled mode with `MutationObserver` re-anchoring, MathJax and KaTeX support. | 3–5 |
+
+Phase 0 is the gate for the DOM layer. If the sandbox or highlighting checks fail, revisit the rendering approach (for example, a shadow-DOM container instead of the iframe) before phase 2; the core crate in phase 1 doesn’t depend on it.
+
+## Open decisions
+
+1. **`target.source` for local files.** Proposed: the document’s canonical URL when it declares one (collaborators can set Quarto’s `canonical-url` to the published address), otherwise an RFC 6920 hash IRI of the file bytes, `ni:///sha-256;…`. The first draft’s `urn:sha256:` isn’t a registered URN namespace, whereas `ni:` is standardised for exactly this. The fallback is the one knowing departure from the REC, which treats a Target as an External Web Resource dereferenceable from its IRI; a local file has no such IRI. Still open: hash the bytes, or the text projection, which survives cosmetic re-renders.
+2. **Tool name and repository.** Standalone repo, or a sibling crate next to `pdf_annotation_extractor`.
