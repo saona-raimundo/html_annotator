@@ -1,6 +1,6 @@
 # HTML annotator: specification and plan
 
-*Working name. Draft, 2026-10-11; revised 2026-12-13 after a conformance review against the W3C Recommendation and narrowing math to MathML.*
+*Working name. Draft, 2026-10-11; revised 2026-12-13 after a conformance review against the W3C Recommendation and narrowing math to MathML, and 2026-12-14 after the first review, so that part of a formula can be quoted.*
 
 ## Summary
 
@@ -109,10 +109,10 @@ Tools that count every Text node, script contents included, will compute differe
 v1 supports math only as native MathML, as produced by Quarto’s `html-math-method: mathml`. The browser renders it without scripts.
 
 - **Only rendered math counts as text.** MathML Core renders just the first child of `<semantics>`, so the projection skips `<annotation>` and `<annotation-xml>`. Otherwise every quote spanning a formula would also contain its hidden TeX source.
-- **Formulas are atomic.** A selection that starts or ends inside a `<math>` element widens to the whole element, so no quote holds half a formula. This is the same principle as `/ActualText` atomicity in `pdf_annotation_extractor`.
+- **A quote holds whole formulas, or part of one.** A selection that starts and ends inside one `<math>` element quotes that part of it, so that a reader can comment on the summand of a sum. It takes whole tokens (`<mi>`, `<mn>`, `<mo>`, `<mtext>`, `<ms>`): a boundary inside one moves out to its edge, since no quote should hold half of `sin` or of a number, and a selection that takes every token takes the whole formula. A selection that starts or ends inside a `<math>` element and reaches outside it widens to the whole element, so no quote holds prose and half a formula. This is the principle of `/ActualText` atomicity in `pdf_annotation_extractor`, applied to tokens within a formula and to formulas within prose.
 - **Quotes keep the rendered text.** `exact` holds the formula’s token text in document order (for example `x2+y2` for x² + y²), which is what any DOM-based tool sees.
-- **The Markdown export shows TeX.** Where a quote covers a `<math>` element carrying `<annotation encoding="application/x-tex">`, the export substitutes that TeX inside `$…$`, or `$$…$$` when `display="block"`. It reads the TeX from the loaded document, so unanchored annotations fall back to `exact`.
-- **Highlighting.** If `::highlight()` turns out not to paint MathML text (checked in phase 0), annotated formulas are marked by styling the whole `<math>` element, which atomicity makes straightforward. Wrapping ranges in `<mark>` does not work across MathML structure.
+- **The Markdown export shows TeX.** Where a quote covers a whole `<math>` element carrying `<annotation encoding="application/x-tex">`, the export substitutes that TeX inside `$…$`, or `$$…$$` when `display="block"`. A part of a formula is written inline as TeX made from its MathML, since no page says which TeX a part was written as, and so is a whole formula without that annotation, between the same delimiters as above. Made TeX is spelt as the MathML says: `X_{i}` for `X_i`, `\mathbf{1}` for the bold digit Pandoc writes. The export reads the formulas from the loaded document, so unanchored annotations fall back to `exact`.
+- **Highlighting.** If `::highlight()` turns out not to paint MathML text (checked in phase 0), annotated formulas are marked by styling elements: the whole `<math>` element, or for a part of a formula the largest of its elements that the part covers. Wrapping ranges in `<mark>` does not work across MathML structure.
 
 ### Collection, the export file
 
@@ -167,7 +167,7 @@ All of it is tested natively.
 **DOM layer** (`web-sys`) handles everything that touches the rendered page:
 - building the projection from the iframe document, along with a Text-node offset map;
 - converting between `Range` offsets (UTF-16 code units) and projection offsets (code points);
-- widening selections to whole `<math>` elements and to grapheme boundaries;
+- widening selections to whole `<math>` elements, or to whole tokens inside one, and to grapheme boundaries;
 - rendering highlights with the CSS Custom Highlight API (`::highlight()`), which leaves the document DOM untouched;
 - hit-testing clicks with `caretPositionFromPoint`.
 

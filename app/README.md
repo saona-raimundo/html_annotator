@@ -103,11 +103,11 @@ so it cannot be checked there.
   elements the part covers, `<msub>` rather than its base and script, so
   that the part is a few boxes of colour, not one per glyph.
 - **A selection inside one MathML formula quotes that part of it.** The
-  specification made formulas atomic. After the first review, a reader
-  wanted to comment on the summand of a display formula alone, so a
-  selection that starts and ends inside one native MathML formula keeps its
-  extent, by whole tokens (`<mi>`, `<mn>`, `<mo>`, `<mtext>`): never half of
-  `sin`. A selection that reaches into the prose around still takes each
+  specification made formulas atomic until the first review, when a reader
+  wanted to comment on the summand of a display formula alone. It now says
+  that a selection that starts and ends inside one native MathML formula
+  keeps its extent, by whole tokens (`<mi>`, `<mn>`, `<mo>`, `<mtext>`,
+  `<ms>`): never half of `sin`. A selection that reaches into the prose around still takes each
   formula whole, so that a quote holds whole formulas or a part of one,
   never prose and half a formula. KaTeX, MathJax and TeX that no script
   typeset stay atomic: what shows of the first two has no text of the
