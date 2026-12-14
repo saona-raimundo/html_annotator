@@ -65,6 +65,9 @@ struct Opened {
     /// The `blob:` URLs `html` refers to, when it came in a folder: held
     /// for as long as the document is open.
     _resources: Option<Arc<folder::Resources>>,
+    /// Numbers the times a document is shown, this one again included, so
+    /// that each gets a frame of its own (see [`App`]).
+    showing: u64,
 }
 
 /// What the DOM layer read from the frame once it loaded.
@@ -201,6 +204,8 @@ pub struct Ui {
     /// Counts the changes the page's scripts make, to read it again only
     /// after the last.
     changes: StoredValue<u64>,
+    /// The last number given to [`Opened::showing`].
+    showings: StoredValue<u64>,
     /// The annotation whose Delete was pressed once, waiting for a second
     /// press.
     pub confirming: RwSignal<Option<String>>,
@@ -271,6 +276,7 @@ impl Ui {
             flash: RwSignal::new(Vec::new()),
             flashes: StoredValue::new(0),
             changes: StoredValue::new(0),
+            showings: StoredValue::new(0),
             confirming: RwSignal::new(None),
             notice: RwSignal::new(None),
             restored: RwSignal::new(None),
@@ -374,7 +380,26 @@ impl Ui {
             modified,
             carried,
             _resources: resources,
+            showing: self.next_showing(),
         }));
+    }
+
+    /// Show the open document again, in a fresh frame, keeping its
+    /// annotations: a frame's sandbox applies from its first navigation, so
+    /// a change of sandbox needs a new frame.
+    fn show_again(&self) {
+        let showing = self.next_showing();
+        self.opened.update(|opened| {
+            if let Some(opened) = opened {
+                opened.showing = showing;
+            }
+        });
+    }
+
+    fn next_showing(&self) -> u64 {
+        let showing = self.showings.get_value() + 1;
+        self.showings.set_value(showing);
+        showing
     }
 
     fn open_file(&self, file: web_sys::File) {
@@ -790,21 +815,13 @@ pub fn App() -> impl IntoView {
         ui.paint(Layer::Focus, &spans);
     });
 
-    let iframe = NodeRef::<leptos::html::Iframe>::new();
     let run_scripts = Memo::new(move |_| ui.settings.with(|s| s.run_scripts));
-    // A sandbox applies from the frame's next navigation, and Leptos updates
-    // the frame in place rather than making a new one, leaving `srcdoc`
-    // alone since it did not change. So when the setting changes, set the
-    // sandbox and then `srcdoc` again: setting it, even to the same value,
-    // navigates the frame, which reloads under the new sandbox.
+    // When the setting changes, the open document is shown again under the
+    // new sandbox.
     Effect::new(move |previous: Option<bool>| {
         let now = run_scripts.get();
-        if previous.is_some_and(|before| before != now)
-            && let (Some(element), Some(opened)) =
-                (iframe.get_untracked(), ui.opened.get_untracked())
-        {
-            let _ = element.set_attribute("sandbox", sandbox(now));
-            let _ = element.set_attribute("srcdoc", &opened.html);
+        if previous.is_some_and(|before| before != now) {
+            ui.show_again();
         }
         now
     });
@@ -926,25 +943,26 @@ pub fn App() -> impl IntoView {
                     }
                 }
             >
-                {move || match ui.opened.get() {
-                    None => view! { <Welcome /> }.into_any(),
-                    Some(opened) => {
+                {move || ui.opened.with(Option::is_none).then(|| view! { <Welcome /> })}
+                // A frame of its own each time a document is shown. One frame
+                // for all, Leptos would update in place, leaving `srcdoc`
+                // alone when it did not change: a document opened again, or
+                // saved with its annotations and opened over itself, would
+                // not load again, and nothing would read it.
+                <For
+                    each=move || ui.opened.get()
+                    key=|opened| opened.showing
+                    children=move |opened| {
                         view! {
                             <iframe
                                 title=opened.name
                                 sandbox=sandbox(run_scripts.get_untracked())
                                 srcdoc=opened.html.to_string()
-                                node_ref=iframe
-                                on:load=move |_| {
-                                    if let Some(element) = iframe.get_untracked() {
-                                        ui.loaded(&element);
-                                    }
-                                }
+                                on:load=move |ev| ui.loaded(&event_target(&ev))
                             ></iframe>
                         }
-                            .into_any()
                     }
-                }}
+                />
                 {move || (!ui.choices.with(Vec::is_empty)).then(|| view! { <folder::Chooser /> })}
                 <overlays::Overlays />
             </div>

@@ -191,6 +191,14 @@ the app's floor rather than the core's.
   annotation again whenever one changes, and an annotation that cannot be
   found costs an approximate search over the whole document; its anchoring
   is kept until the document or its target changes.
+- **Every document shown gets a frame of its own.** With one frame for all,
+  Leptos updated it in place and left `srcdoc` alone when it had not
+  changed, so a document opened twice, or saved with its annotations and
+  opened over itself (the same text once the block is out), never loaded
+  again: nothing read it, the sidebar stayed empty, and selections offered
+  nothing, while the old highlights still showed. The frame is now keyed by
+  a number each showing takes, which also makes a change of sandbox a fresh
+  frame rather than a navigation of the old one.
 - **A folder's document is shown as a copy, and annotated as itself.**
   A frame cannot reach the files beside a document on disk, so the copy it
   shows names them by `blob:` URLs. Every element attribute that loads a

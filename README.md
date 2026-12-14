@@ -64,6 +64,10 @@ The design is in [Specification and plan.md](Specification%20and%20plan.md).
     annotated as the same document it is when opened alone.
   - *Offline*: once opened online, the app opens without a network, from
     what its service worker kept.
+- **After the first review.**
+  - A document opened again, or saved with its annotations and opened over
+    itself, is read again: its annotations are listed, and selecting text
+    offers to comment.
 
 ## Layout
 

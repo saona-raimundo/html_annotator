@@ -133,6 +133,14 @@ Also, we try to adhere to the [Conventional Commits specification](https://www.c
     once, and dropping old builds' files. `tests/offline.py` checks it over
     WebDriver against a release build (`just offline`, and CI in Firefox
     and Chrome).
+- After the first review:
+  - Fixed: a document opened again, or saved with its annotations and
+    opened over itself, was never read again. Leptos kept the frame and,
+    its `srcdoc` unchanged, the frame did not load: the sidebar stayed
+    empty and selections offered nothing, while the old highlights still
+    showed. Each document shown now gets a frame of its own.
+  - The interface tests let the app of the test before finish what it had
+    scheduled before they clear what this browser keeps.
 - The phase 0 spike in `app/`, with its findings in `app/README.md`. The
   interface replaced it in phase 3.
 - The first fixture family, `tests/quarto`, from phase 0.

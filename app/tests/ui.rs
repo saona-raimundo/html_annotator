@@ -37,7 +37,12 @@ struct Mounted<H> {
 /// The app, with nothing kept in this browser from earlier tests: since
 /// phase 4 it keeps annotations per document, and every test here opens the
 /// same one.
-fn mount() -> Mounted<impl Sized> {
+///
+/// The app of the test before may still have an effect pending, such as
+/// keeping its annotations, which runs at the next pause of the event loop:
+/// it is let run first, and then forgotten with the rest.
+async fn mount() -> Mounted<impl Sized> {
+    sleep(Duration::from_millis(50)).await;
     forget_everything();
     mount_again()
 }
@@ -245,7 +250,7 @@ async fn until(what: &str, test: impl Fn() -> bool) {
 
 #[wasm_bindgen_test]
 async fn a_selection_becomes_a_comment() {
-    let app = mount();
+    let app = mount().await;
     let (window, document) = app.open("toy.html", DOCUMENT).await;
     assert_eq!(app.text(".sidebar h2"), "No annotations yet");
 
@@ -284,7 +289,7 @@ async fn a_selection_becomes_a_comment() {
 
 #[wasm_bindgen_test]
 async fn the_highlight_button_makes_a_plain_highlight() {
-    let app = mount();
+    let app = mount().await;
     let (window, document) = app.open("toy.html", DOCUMENT).await;
     select_text(&window, &document, "alphabet", "finite");
     until("the menu", || app.has(".overlay.menu")).await;
@@ -296,7 +301,7 @@ async fn the_highlight_button_makes_a_plain_highlight() {
 
 #[wasm_bindgen_test]
 async fn clicking_a_highlight_opens_its_popover_to_edit_and_delete() {
-    let app = mount();
+    let app = mount().await;
     let (window, document) = app.open("toy.html", DOCUMENT).await;
     select_text(&window, &document, "alphabet", "finite");
     until("the menu", || app.has(".overlay.menu")).await;
@@ -349,7 +354,7 @@ async fn clicking_a_highlight_opens_its_popover_to_edit_and_delete() {
 
 #[wasm_bindgen_test]
 async fn a_click_off_the_highlights_closes_the_menu() {
-    let app = mount();
+    let app = mount().await;
     let (window, document) = app.open("toy.html", DOCUMENT).await;
     select_text(&window, &document, "alphabet", "finite");
     until("the menu", || app.has(".overlay.menu")).await;
@@ -365,7 +370,7 @@ async fn a_click_off_the_highlights_closes_the_menu() {
 
 #[wasm_bindgen_test]
 async fn the_sidebar_brings_an_annotation_into_focus() {
-    let app = mount();
+    let app = mount().await;
     let (window, document) = app.open("toy.html", DOCUMENT).await;
     select_text(&window, &document, "alphabet", "finite");
     until("the menu", || app.has(".overlay.menu")).await;
@@ -387,7 +392,7 @@ async fn the_sidebar_brings_an_annotation_into_focus() {
 
 #[wasm_bindgen_test]
 async fn the_name_in_settings_becomes_the_creator() {
-    let app = mount();
+    let app = mount().await;
     let input: web_sys::HtmlInputElement = app.find(".settings input[name=name]").unchecked_into();
     input.set_value("Renée");
     input.dispatch_event(&event("change")).unwrap();
@@ -412,7 +417,7 @@ async fn page_scripts_run_only_when_asked() {
     const SCRIPTED: &str = "<!doctype html><html><head><meta charset=utf-8></head>\
         <body><p>static</p><script>var o = document.createElement('output'); \
         o.id = 'ran'; document.body.append(o)</script></body></html>";
-    let app = mount();
+    let app = mount().await;
     let (_, document) = app.open("scripted.html", SCRIPTED).await;
     let sandbox = || {
         app.find("iframe")
@@ -451,7 +456,7 @@ async fn what_page_scripts_change_later_is_read_again() {
             var p = document.createElement('p'); p.textContent = 'Added later by a script.';\
             document.body.prepend(h, p);\
         })</script></body></html>";
-    let app = mount();
+    let app = mount().await;
     let toggle: web_sys::HtmlInputElement =
         app.find(".settings input[name=scripts]").unchecked_into();
     toggle.set_checked(true);
@@ -598,7 +603,7 @@ async fn comment_on(
 async fn an_export_imports_into_a_fresh_app() {
     capture_downloads();
     let exported = {
-        let app = mount();
+        let app = mount().await;
         let (window, document) = app.open("toy.html", DOCUMENT).await;
         comment_on(
             &app,
@@ -623,7 +628,7 @@ async fn an_export_imports_into_a_fresh_app() {
     assert_eq!(value["first"]["items"][0]["body"]["value"], "Which one?");
 
     forget_everything();
-    let app = mount();
+    let app = mount().await;
     app.open("toy.html", DOCUMENT).await;
     assert_eq!(app.count(".sidebar .entry"), 0);
     import(&app, "toy.annotations.jsonld", &exported);
@@ -645,7 +650,7 @@ async fn an_export_imports_into_a_fresh_app() {
 #[wasm_bindgen_test]
 async fn the_markdown_export_writes_formulas_as_tex() {
     capture_downloads();
-    let app = mount();
+    let app = mount().await;
     let (window, document) = app.open("toy.html", DOCUMENT).await;
     comment_on(
         &app,
@@ -676,7 +681,7 @@ async fn the_markdown_export_writes_formulas_as_tex() {
 
 #[wasm_bindgen_test]
 async fn what_cannot_be_anchored_or_read_is_reported_not_dropped() {
-    let app = mount();
+    let app = mount().await;
     app.open("toy.html", DOCUMENT).await;
     let file = serde_json::json!([
         {
@@ -728,7 +733,7 @@ async fn what_cannot_be_anchored_or_read_is_reported_not_dropped() {
 #[wasm_bindgen_test]
 async fn annotations_are_kept_in_this_browser_for_their_document() {
     {
-        let app = mount();
+        let app = mount().await;
         let (window, document) = app.open("toy.html", DOCUMENT).await;
         comment_on(&app, &window, &document, "alphabet", "finite", "Kept").await;
     }
@@ -756,7 +761,7 @@ async fn annotations_are_kept_in_this_browser_for_their_document() {
 
 #[wasm_bindgen_test]
 async fn an_annotation_whose_text_changed_is_found_approximately() {
-    let app = mount();
+    let app = mount().await;
     app.open("toy.html", DOCUMENT).await;
     let file = serde_json::json!({
         "id": "urn:uuid:typo",
@@ -782,7 +787,7 @@ async fn an_annotation_whose_text_changed_is_found_approximately() {
 async fn a_document_saved_with_its_annotations_brings_them_back() {
     capture_downloads();
     let saved = {
-        let app = mount();
+        let app = mount().await;
         let (window, document) = app.open("toy.html", DOCUMENT).await;
         comment_on(
             &app,
@@ -801,7 +806,7 @@ async fn a_document_saved_with_its_annotations_brings_them_back() {
     assert!(saved.contains("<script type=\"application/ld+json\" id=\"html-annotator\">"));
 
     // A fresh app with nothing kept: the file alone brings them back.
-    let app = mount();
+    let app = mount().await;
     let (_, document) = app.open("toy.annotated.html", &saved).await;
     until("the carried entry", || app.count(".sidebar .entry") == 1).await;
     assert_eq!(app.text(".sidebar .entry .comment"), "Carried inside");
@@ -815,6 +820,57 @@ async fn a_document_saved_with_its_annotations_brings_them_back() {
             .unwrap()
             .is_none()
     );
+}
+
+#[wasm_bindgen_test]
+async fn a_document_opened_again_is_read_again() {
+    let app = mount().await;
+    let (window, document) = app.open("toy.html", DOCUMENT).await;
+    comment_on(&app, &window, &document, "alphabet", "finite", "Before").await;
+
+    // The same file picked again: the same text for the frame, which must
+    // still be read anew, its annotations brought back, and listened to.
+    let (window, document) = app.open("toy.html", DOCUMENT).await;
+    until("the kept entry", || app.count(".sidebar .entry") == 1).await;
+    comment_on(
+        &app,
+        &window,
+        &document,
+        "value converges",
+        "converges",
+        "After",
+    )
+    .await;
+    assert_eq!(app.count(".sidebar .entry"), 2);
+    forget_everything();
+}
+
+#[wasm_bindgen_test]
+async fn the_open_document_saved_with_its_annotations_opens_with_them() {
+    capture_downloads();
+    let app = mount().await;
+    let (window, document) = app.open("toy.html", DOCUMENT).await;
+    comment_on(&app, &window, &document, "alphabet", "finite", "Carried").await;
+    app.press(".export", "HTML with annotations (.html)");
+    let (_, saved) = last_download().expect("a download");
+
+    // Opened over the document it was saved from: without its block, the
+    // same text. Its annotations are listed, and can be edited from the page.
+    let (_, document) = app.open("toy.annotated.html", &saved).await;
+    until("the carried entry", || app.count(".sidebar .entry") == 1).await;
+    assert_eq!(app.text(".sidebar .entry .comment"), "Carried");
+    let (x, y) = centre_of(&document, "alphabet");
+    release(&document, x, y);
+    until("the popover", || app.has(".overlay.popover")).await;
+    app.press(".overlay.popover", "Edit");
+    until("the editor", || app.has(".overlay.editor textarea")).await;
+    app.type_comment("Edited after opening it again");
+    app.press(".overlay.editor", "Save");
+    until("the edit", || {
+        app.text(".sidebar .entry .comment") == "Edited after opening it again"
+    })
+    .await;
+    forget_everything();
 }
 
 // ----------------------------------------------------- phase 6: folders
@@ -868,7 +924,7 @@ const SQUARE: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" hei
 #[wasm_bindgen_test]
 async fn a_folder_opens_its_document_with_the_files_beside_it() {
     capture_downloads();
-    let app = mount();
+    let app = mount().await;
     pick_folder(
         &app,
         "report",
@@ -925,7 +981,7 @@ async fn a_folder_opens_its_document_with_the_files_beside_it() {
 
 #[wasm_bindgen_test]
 async fn a_folder_of_several_documents_asks_which() {
-    let app = mount();
+    let app = mount().await;
     pick_folder(
         &app,
         "site",
