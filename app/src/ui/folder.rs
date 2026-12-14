@@ -66,19 +66,24 @@ const REFERENCES: &[(&str, &str)] = &[
     ("image, use, feImage", "xlink:href"),
 ];
 
+/// A file picked with its folder, and its path inside it: what
+/// `webkitRelativePath` says, less the folder's own name, which every path
+/// begins with.
+pub fn in_folder(file: File) -> (String, File) {
+    let path = file.unchecked_ref::<FolderFile>().webkit_relative_path();
+    let path = match path.split_once('/') {
+        Some((_, inside)) => inside.to_string(),
+        None => file.name(),
+    };
+    (path, file)
+}
+
 impl Folder {
-    /// The folder of `picked`, as an `<input webkitdirectory>` gives it.
-    pub async fn read(picked: Vec<File>) -> Folder {
-        let mut files = HashMap::new();
-        for file in picked {
-            let path = file.unchecked_ref::<FolderFile>().webkit_relative_path();
-            // Every path begins with the folder's own name.
-            let path = match path.split_once('/') {
-                Some((_, inside)) => inside.to_string(),
-                None => file.name(),
-            };
-            files.insert(path, file);
-        }
+    /// The folder of `files`, each with its path inside it: picked as a
+    /// folder (`in_folder`), dropped as one (`incoming::files_in`), or
+    /// picked or dropped side by side.
+    pub async fn read(files: Vec<(String, File)>) -> Folder {
+        let files: HashMap<String, File> = files.into_iter().collect();
         let mut stylesheets = HashMap::new();
         for (path, file) in &files {
             if path.to_ascii_lowercase().ends_with(".css")
@@ -256,7 +261,7 @@ fn serialize(document: &Document) -> String {
 
 impl Ui {
     /// Open the folder of `files`: its only document, or ask which.
-    pub(super) fn open_folder(&self, files: Vec<File>) {
+    pub(super) fn open_folder(&self, files: Vec<(String, File)>) {
         let ui = *self;
         spawn_local(async move {
             let folder = Folder::read(files).await;
@@ -305,7 +310,7 @@ pub fn Chooser() -> impl IntoView {
     view! {
         <div class="chooser">
             <h2>"Which document?"</h2>
-            <p>"This folder holds several. Its other files serve the one you open."</p>
+            <p>"There are several. The other files serve the one you open."</p>
             <ul>
                 {move || {
                     ui.choices
@@ -324,7 +329,10 @@ pub fn Chooser() -> impl IntoView {
                         .collect_view()
                 }}
             </ul>
-            <button on:click=move |_| ui.choices.set(Vec::new())>"Cancel"</button>
+            <button on:click=move |_| {
+                ui.choices.set(Vec::new());
+                ui.pending.set_value(Vec::new());
+            }>"Cancel"</button>
         </div>
     }
 }

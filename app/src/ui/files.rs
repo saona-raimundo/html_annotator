@@ -125,20 +125,6 @@ impl Ui {
         });
     }
 
-    pub fn import_file(&self, file: web_sys::File) {
-        let ui = *self;
-        spawn_local(async move {
-            let name = file.name();
-            match JsFuture::from(file.text())
-                .await
-                .map(|text| text.as_string())
-            {
-                Ok(Some(text)) => ui.import_text(&name, &text),
-                _ => ui.notice.set(Some(format!("Could not read {name}."))),
-            }
-        });
-    }
-
     /// Merge the annotations in `text` into these, by id, and say what
     /// happened. They are anchored again with everything else: an annotation
     /// from another version of the document finds its text by its quote, or

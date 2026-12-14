@@ -78,6 +78,9 @@ The design is in [Specification and plan.md](Specification%20and%20plan.md).
   - Where annotations overlap, their highlights show darker: a word
     annotated inside an annotated paragraph, or a summand inside an
     annotated formula, can be seen.
+  - Everything comes in under one **+**: documents and annotation files
+    together, a folder, or the sample; and anything can be dropped on the
+    page, a folder too. Export is a download icon beside it.
 
 ## Layout
 

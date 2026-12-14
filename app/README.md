@@ -5,7 +5,10 @@ document never leaves the browser: it is rendered in a sandboxed iframe whose
 own scripts do not run, and everything else happens in WebAssembly on this
 page.
 
-- **Open** a file, drop one on the page, or try the bundled sample (F1).
+- **Open** with **+** in the bar: *Files…* takes HTML documents and
+  annotation files, several at once; *Folder…* a document with its figures
+  and styles beside it; *Sample* the bundled example. Or drop any of them,
+  a folder too, anywhere on the page (F1).
 - **Select** text: a menu offers *Comment*, which opens an editor, and
   *Highlight*. An empty comment saves a plain highlight (F2).
 - **Click** a highlight: a popover lists every annotation at that point, each
@@ -16,11 +19,12 @@ page.
   into view and puts it in focus; an annotation whose text is gone is listed
   under *Unanchored* rather than dropped (F4). Drag its edge to make it
   wider or narrower, and hide or show it with the panel icon in the bar.
-- **Export** the annotations as a W3C `AnnotationCollection` (`.jsonld`,
-  F5) or as Markdown, with formulas as TeX, to download or copy (F6).
-- **Import** a `.jsonld` file, a collaborator's say: its annotations are
-  merged with yours by id, anchored again, and what could not be read is
-  reported (F7).
+- **Export**, behind the download icon, the annotations as a W3C
+  `AnnotationCollection` (`.jsonld`, F5) or as Markdown, with formulas as
+  TeX, to download or copy (F6).
+- **Add annotations**, a collaborator's `.jsonld` file say, the same ways:
+  with the document, or into the one open. They are merged with yours by
+  id, anchored again, and what could not be read is reported (F7).
 - **Save the HTML with its annotations** inside, as JSON-LD: one file to
   send. Opening it brings them back.
 - **Kept in this browser**: each document's annotations are remembered by
@@ -64,8 +68,9 @@ just build      # release bundle into ../docs, as CI will publish it
   annotations themselves, and what is derived from them through the core's
   `place`. `overlays.rs` is the menu, the popover and the editor;
   `sidebar.rs` the list; `files.rs` export, import and what this browser
-  keeps; `settings.rs` the bar's two menus, who you are and the settings;
-  `icons.rs` the bar's icons.
+  keeps; `incoming.rs` what comes in, files picked or dropped and dropped
+  folders; `settings.rs` the bar's two menus, who you are and the
+  settings; `icons.rs` the bar's icons.
 - `src/main.rs`: starts the interface.
 - `tests/dom.rs`: the DOM layer in a real browser, under wasm-bindgen-test.
 - `tests/ui.rs`: the interface, mounted whole and driven as a reader would:
@@ -214,6 +219,21 @@ the app's floor rather than the core's.
   `crypto.randomUUID`, which browsers only offer on secure origins: served
   over plain HTTP from another machine, the app could otherwise make no
   annotation.
+- **One + for what comes in, one icon for what goes out.** *Open…*, *Open
+  folder…*, *Sample* and *Import…* were four buttons for one act, bringing
+  something in. They are one menu under **+**, beside the document's name,
+  with *Export* behind a download icon next to it; the app's own controls
+  are at the other end. The browser's file dialog picks files or a folder,
+  never both, so **+** has *Files…* and *Folder…*. Files are each taken for
+  what they are: one HTML document opens; with other files, or other
+  documents, they open as a folder of those files, so that a figure picked
+  beside its report shows and several documents are asked between; and
+  annotation files are added to the document they came with, once it is
+  shown, or, alone, to the one open, or else a notice asks for it. A drop
+  anywhere does the same, on the app or on the document, whose frame hears
+  its own drops; a dropped folder is read whole through the file system's
+  entries, which give no `webkitRelativePath`. A drop that carries no
+  files, text into the editor say, is left alone.
 - **The bar ends in three icons, one question each.** Until the first
   review, the reader's name was the label of a button that also opened
   every setting, and a labelled button toggled the sidebar: who you are and

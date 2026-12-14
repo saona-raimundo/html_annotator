@@ -56,3 +56,25 @@ pub fn Person() -> impl IntoView {
         </svg>
     }
 }
+
+/// Open, or add: a plus.
+#[component]
+pub fn Plus() -> impl IntoView {
+    view! {
+        <svg class="icon" viewBox="0 0 20 20" aria-hidden="true">
+            <path d="M10 4.25v11.5M4.25 10h11.5" />
+        </svg>
+    }
+}
+
+/// Export: an arrow down into a tray.
+#[component]
+pub fn Download() -> impl IntoView {
+    view! {
+        <svg class="icon" viewBox="0 0 20 20" aria-hidden="true">
+            <path d="M10 3.25v9.5" />
+            <path d="M6.25 9l3.75 3.75 3.75-3.75" />
+            <path d="M3.75 12.75v2.5a1.75 1.75 0 0 0 1.75 1.75h9a1.75 1.75 0 0 0 1.75-1.75v-2.5" />
+        </svg>
+    }
+}

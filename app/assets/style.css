@@ -222,6 +222,15 @@ details > .panel {
 	box-shadow: var(--shadow);
 }
 
+/* The menus beside the document's name, at the start of the bar, open
+   into the page rather than off its edge. */
+details.add > .panel,
+details.export > .panel {
+	left: 0;
+	right: auto;
+	width: max-content;
+}
+
 .panel label {
 	display: block;
 	font-size: 0.9rem;

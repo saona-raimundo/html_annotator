@@ -9,6 +9,7 @@
 mod files;
 mod folder;
 mod icons;
+pub mod incoming;
 mod overlays;
 mod settings;
 mod sidebar;
@@ -221,6 +222,9 @@ pub struct Ui {
     choices: RwSignal<Vec<String>>,
     /// Whether the sidebar shows, and how wide.
     pub sidebar: RwSignal<sidebar::Layout>,
+    /// Annotation files chosen with a document, by name, and their text:
+    /// added to it once it is shown.
+    pending: StoredValue<Vec<(String, String)>>,
 }
 
 impl Ui {
@@ -287,6 +291,7 @@ impl Ui {
             folder: StoredValue::new_local(None),
             choices: RwSignal::new(Vec::new()),
             sidebar: RwSignal::new(sidebar::Layout::load()),
+            pending: StoredValue::new(Vec::new()),
         }
     }
 
@@ -386,6 +391,14 @@ impl Ui {
             _resources: resources,
             showing: self.next_showing(),
         }));
+        // Annotations chosen with the document come in with it.
+        let pending = self
+            .pending
+            .try_update_value(std::mem::take)
+            .unwrap_or_default();
+        for (name, text) in pending {
+            self.import_text(&name, &text);
+        }
     }
 
     /// Show the open document again, in a fresh frame, keeping its
@@ -419,6 +432,7 @@ impl Ui {
     }
 
     fn open_sample(&self) {
+        self.pending.set_value(Vec::new());
         let ui = *self;
         spawn_local(async move {
             match fetch_bytes(SAMPLE).await {
@@ -469,8 +483,15 @@ impl Ui {
         let ui = *self;
         let listeners = [
             // A press in the document is outside every menu of the bar,
-            // and the app's own window never hears it.
+            // and a drop of files on it is for the app: the app's own window
+            // never hears either.
             Listener::new(&document, "pointerdown", move |_| close_menus(None)),
+            Listener::new(&document, "dragover", move |event| {
+                incoming::allow_drop(event.unchecked_ref());
+            }),
+            Listener::new(&document, "drop", move |event| {
+                ui.dropped(event.unchecked_ref())
+            }),
             Listener::new(&document, "pointerup", move |event| {
                 let pointer: &web_sys::MouseEvent = event.unchecked_ref();
                 ui.pointer(f64::from(pointer.client_x()), f64::from(pointer.client_y()));
@@ -840,10 +861,16 @@ pub fn App() -> impl IntoView {
             close_menus(None);
         }
     });
+    // Files dropped anywhere on the app come in, as under +; on the
+    // document, the frame hears them (`Ui::loaded`).
+    let over = window_event_listener(leptos::ev::dragover, |ev| incoming::allow_drop(&ev));
+    let drop = window_event_listener(leptos::ev::drop, move |ev| ui.dropped(&ev));
     on_cleanup(move || {
         pressed.remove();
         focused.remove();
         escape.remove();
+        over.remove();
+        drop.remove();
     });
 
     let run_scripts = Memo::new(move |_| ui.settings.with(|s| s.run_scripts));
@@ -856,71 +883,104 @@ pub fn App() -> impl IntoView {
         }
         now
     });
-    let open_input = move |ev: leptos::ev::Event| {
-        let input: web_sys::HtmlInputElement = event_target(&ev);
-        if let Some(file) = input.files().and_then(|files| files.get(0)) {
-            ui.open_file(file);
+    // The pickers behind +, hidden: its items click them.
+    let files = NodeRef::<leptos::html::Input>::new();
+    let folder = NodeRef::<leptos::html::Input>::new();
+    let pick = move |input: NodeRef<leptos::html::Input>| {
+        if let Some(input) = input.get_untracked() {
+            input.click();
         }
-        // Picking the same file again must still be a change.
-        input.set_value("");
     };
-    let folder_input = move |ev: leptos::ev::Event| {
-        let input: web_sys::HtmlInputElement = event_target(&ev);
-        // Taken before the input is cleared, which may empty its list.
-        let files: Vec<web_sys::File> = input
+    // What an input holds, taken before it is cleared, which may empty its
+    // list; cleared, so that picking the same again is still a change.
+    let taken = |ev: &leptos::ev::Event| {
+        let input: web_sys::HtmlInputElement = event_target(ev);
+        let picked: Vec<web_sys::File> = input
             .files()
             .map(|list| (0..list.length()).filter_map(|i| list.get(i)).collect())
             .unwrap_or_default();
-        if !files.is_empty() {
-            ui.open_folder(files);
-        }
         input.set_value("");
+        picked
     };
-    let import_input = move |ev: leptos::ev::Event| {
-        let input: web_sys::HtmlInputElement = event_target(&ev);
-        if let Some(file) = input.files().and_then(|files| files.get(0)) {
-            ui.import_file(file);
+    let files_picked = move |ev: leptos::ev::Event| {
+        let picked = taken(&ev);
+        if !picked.is_empty() {
+            ui.take_files(picked);
         }
-        input.set_value("");
+    };
+    let folder_picked = move |ev: leptos::ev::Event| {
+        let picked = taken(&ev);
+        if !picked.is_empty() {
+            ui.pending.set_value(Vec::new());
+            ui.open_folder(picked.into_iter().map(folder::in_folder).collect());
+        }
     };
 
     view! {
         <header class="bar">
             <h1>"HTML annotator"</h1>
-            <label class="button">
-                "Open…"
-                <input
-                    type="file"
-                    class="hidden"
-                    accept=".html,.htm,text/html"
-                    on:change=open_input
-                />
-            </label>
-            <label class="button">
-                "Open folder…"
-                <input
-                    type="file"
-                    name="folder"
-                    class="hidden"
-                    multiple
-                    prop:webkitdirectory=true
-                    on:change=folder_input
-                />
-            </label>
-            <button on:click=move |_| ui.open_sample()>"Sample"</button>
-            <label class="button" class:disabled=move || ui.reading.with(Option::is_none)>
-                "Import…"
-                <input
-                    type="file"
-                    name="import"
-                    class="hidden"
-                    accept=".jsonld,.json,application/ld+json,application/json"
-                    prop:disabled=move || ui.reading.with(Option::is_none)
-                    on:change=import_input
-                />
-            </label>
+            // What comes in and what goes out, beside the document's name;
+            // the app's own controls are at the other end.
+            <details class="menu add">
+                <summary
+                    class="icon-button"
+                    aria-label="Open"
+                    title="Open documents, annotations or a folder"
+                >
+                    <icons::Plus />
+                </summary>
+                <div class="panel">
+                    <button
+                        title="HTML documents, and annotation files to add to them"
+                        on:click=move |ev| {
+                            close_menu(&ev);
+                            pick(files);
+                        }
+                    >
+                        "Files…"
+                    </button>
+                    <button
+                        title="A document with its figures and styles beside it"
+                        on:click=move |ev| {
+                            close_menu(&ev);
+                            pick(folder);
+                        }
+                    >
+                        "Folder…"
+                    </button>
+                    <button
+                        title="A Quarto report with formulas, to try the app on"
+                        on:click=move |ev| {
+                            close_menu(&ev);
+                            ui.open_sample();
+                        }
+                    >
+                        "Sample"
+                    </button>
+                </div>
+            </details>
+            <input
+                type="file"
+                name="files"
+                class="hidden"
+                multiple
+                accept=incoming::ACCEPT
+                node_ref=files
+                on:change=files_picked
+            />
+            <input
+                type="file"
+                name="folder"
+                class="hidden"
+                multiple
+                prop:webkitdirectory=true
+                node_ref=folder
+                on:change=folder_picked
+            />
             <details class="menu export" class:disabled=move || ui.reading.with(Option::is_none)>
-                <summary>"Export"</summary>
+                <summary class="icon-button" aria-label="Export" title="Export the annotations">
+                    <icons::Download />
+                </summary>
                 <div class="panel">
                     <button on:click=move |ev| {
                         close_menu(&ev);
@@ -968,20 +1028,7 @@ pub fn App() -> impl IntoView {
         <main style=move || {
             format!("--sidebar-width: {}px", ui.sidebar.with(|layout| layout.width))
         }>
-            <div
-                class="stage"
-                on:dragover=move |ev| ev.prevent_default()
-                on:drop=move |ev| {
-                    ev.prevent_default();
-                    if let Some(file) = ev
-                        .data_transfer()
-                        .and_then(|dt| dt.files())
-                        .and_then(|files| files.get(0))
-                    {
-                        ui.open_file(file);
-                    }
-                }
-            >
+            <div class="stage">
                 {move || ui.opened.with(Option::is_none).then(|| view! { <Welcome /> })}
                 // A frame of its own each time a document is shown. One frame
                 // for all, Leptos would update in place, leaving `srcdoc`
@@ -1018,15 +1065,19 @@ fn Welcome() -> impl IntoView {
         <div class="welcome">
             <h2>"Annotate an HTML document"</h2>
             <p>
-                "Drop an HTML file here, or open one: a Quarto report a collaborator sent, a saved web page. "
+                "Drop an HTML file on the page, or open one with "
+                <strong>"+"</strong>
+                ": a Quarto report a collaborator sent, a saved web page. "
                 "Select text to comment on it; click a highlight to read, edit or delete."
             </p>
             <p>
                 "A report whose figures and styles lie in a folder beside it, "
                 <code>"report_files/"</code>
-                " for one, opens whole with "
-                <em>"Open folder…"</em>
-                "."
+                " for one, opens whole as a folder: drop the folder, or choose "
+                <em>"Folder…"</em>
+                ". Annotations a collaborator sent, a "
+                <code>".jsonld"</code>
+                " file, come in the same ways, with the document or into the one open."
             </p>
             <p>
                 "The document is shown with its scripts off, and nothing leaves this page: "

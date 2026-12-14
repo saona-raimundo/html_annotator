@@ -169,6 +169,13 @@ Also, we try to adhere to the [Conventional Commits specification](https://www.c
     had looked like several annotations. And a space inside a shaded
     formula is shaded too: it was marked but drawn without height, which
     left a gap.
+  - *Open…*, *Open folder…*, *Sample* and *Import…* are one menu under
+    **+**, and *Export* a download icon beside it. *Files…* takes HTML
+    documents and annotation files at once: a document opens, with any
+    other files as its folder, several documents are asked between, and
+    annotation files go into the document they came with, or alone into
+    the one open. Files or a folder can be dropped anywhere, on the
+    document too, where the app heard no drop before.
 - The phase 0 spike in `app/`, with its findings in `app/README.md`. The
   interface replaced it in phase 3.
 - The first fixture family, `tests/quarto`, from phase 0.

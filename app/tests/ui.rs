@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use html_annotator::Span;
 use html_annotator_app::dom::Page;
-use html_annotator_app::ui::App;
+use html_annotator_app::ui::{App, incoming};
 use leptos::prelude::*;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
@@ -89,7 +89,7 @@ impl<H> Mounted<H> {
         let file = web_sys::File::new_with_u8_array_sequence(&parts, name).unwrap();
         let transfer = web_sys::DataTransfer::new().unwrap();
         transfer.items().add_with_file(&file).unwrap();
-        let input: web_sys::HtmlInputElement = self.find("input[type=file]").unchecked_into();
+        let input: web_sys::HtmlInputElement = self.find("input[name=files]").unchecked_into();
         input.set_files(transfer.files().as_ref());
         input.dispatch_event(&event("change")).unwrap();
         until("the frame to be read", || {
@@ -568,7 +568,7 @@ fn import(app: &Mounted<impl Sized>, name: &str, text: &str) {
         web_sys::File::new_with_u8_array_sequence(&js_sys::Array::of1(&bytes), name).unwrap();
     let transfer = web_sys::DataTransfer::new().unwrap();
     transfer.items().add_with_file(&file).unwrap();
-    let input: web_sys::HtmlInputElement = app.find("input[name=import]").unchecked_into();
+    let input: web_sys::HtmlInputElement = app.find("input[name=files]").unchecked_into();
     input.set_files(transfer.files().as_ref());
     input.dispatch_event(&event("change")).unwrap();
 }
@@ -1085,6 +1085,282 @@ async fn a_menu_closes_when_the_reader_goes_elsewhere() {
         .dispatch_event(&event("focusin"))
         .unwrap();
     assert!(!is_open(&app, "export"));
+}
+
+// --------------------------------------------- what comes in, what goes out
+
+/// Files as the browser hands them over: each a name, a type and a text.
+fn files_of(files: &[(&str, &str, &str)]) -> web_sys::DataTransfer {
+    let transfer = web_sys::DataTransfer::new().unwrap();
+    for (name, kind, content) in files {
+        let bytes = js_sys::Uint8Array::from(content.as_bytes());
+        let options = web_sys::FilePropertyBag::new();
+        options.set_type(kind);
+        let file = web_sys::File::new_with_u8_array_sequence_and_options(
+            &js_sys::Array::of1(&bytes),
+            name,
+            &options,
+        )
+        .unwrap();
+        transfer.items().add_with_file(&file).unwrap();
+    }
+    transfer
+}
+
+/// Pick `files` under + › *Files…*.
+fn pick_files(app: &Mounted<impl Sized>, files: &[(&str, &str, &str)]) {
+    let transfer = files_of(files);
+    let input: web_sys::HtmlInputElement = app.find("input[name=files]").unchecked_into();
+    input.set_files(transfer.files().as_ref());
+    input.dispatch_event(&event("change")).unwrap();
+}
+
+/// Drop `transfer` on `target`, as a drag from the desktop ends there;
+/// whether the app took it.
+fn drop_on(target: &web_sys::EventTarget, transfer: &web_sys::DataTransfer) -> bool {
+    let init = web_sys::DragEventInit::new();
+    init.set_bubbles(true);
+    init.set_cancelable(true);
+    init.set_data_transfer(Some(transfer));
+    let event = web_sys::DragEvent::new_with_event_init_dict("drop", &init).unwrap();
+    target.dispatch_event(&event).unwrap();
+    event.default_prevented()
+}
+
+/// One annotation on `exact`, made on another copy of its document.
+fn annotation_on(exact: &str) -> String {
+    serde_json::json!({
+        "id": "urn:uuid:sent",
+        "type": "Annotation",
+        "bodyValue": "Sent along.",
+        "target": {
+            "source": "ni:///sha-256;elsewhere",
+            "selector": {"type": "TextQuoteSelector", "exact": exact}
+        }
+    })
+    .to_string()
+}
+
+#[wasm_bindgen_test]
+async fn one_plus_takes_everything_in_and_one_icon_exports() {
+    let app = mount().await;
+    // Where Open…, Open folder…, Sample, Import… and Export were: two icons.
+    let controls = app
+        .root
+        .query_selector_all(".bar > :is(button, label), .bar > details > summary")
+        .unwrap();
+    let labels: Vec<String> = (0..controls.length())
+        .filter_map(|i| controls.get(i)?.text_content())
+        .map(|label| label.trim().to_string())
+        .collect();
+    for gone in ["Open…", "Open folder…", "Sample", "Import…", "Export"] {
+        assert!(
+            !labels.iter().any(|label| label == gone),
+            "{gone} is still in the bar"
+        );
+    }
+    for (menu, label) in [("details.add", "Open"), ("details.export", "Export")] {
+        let summary = app.find(&format!("{menu} > summary"));
+        assert_eq!(summary.get_attribute("aria-label").as_deref(), Some(label));
+        assert!(
+            summary.query_selector("svg.icon").unwrap().is_some(),
+            "{menu}"
+        );
+    }
+    let items = app
+        .root
+        .query_selector_all("details.add .panel button")
+        .unwrap();
+    let items: Vec<String> = (0..items.length())
+        .filter_map(|i| items.get(i)?.text_content())
+        .collect();
+    assert_eq!(items, ["Files…", "Folder…", "Sample"]);
+    // Nothing to export before a document is open.
+    assert!(app.find("details.export").class_list().contains("disabled"));
+    // The sample is fetched from beside the app, which the test runner does
+    // not serve: its notice shows that *Sample* went for it.
+    open_menu(&app, "add");
+    app.press("details.add", "Sample");
+    assert!(!is_open(&app, "add"));
+    until("the sample asked for", || {
+        app.has(".notice") && app.text(".notice").contains("samples/quarto-1.8.27.html")
+    })
+    .await;
+    app.open("toy.html", DOCUMENT).await;
+    assert!(!app.find("details.export").class_list().contains("disabled"));
+}
+
+#[wasm_bindgen_test]
+async fn a_document_and_its_annotations_come_in_together() {
+    let app = mount().await;
+    pick_files(
+        &app,
+        &[
+            (
+                "notes.jsonld",
+                "application/ld+json",
+                &annotation_on("Let the alphabet be finite."),
+            ),
+            ("toy.html", "text/html", DOCUMENT),
+        ],
+    );
+    until("the document", || app.frame().is_some()).await;
+    until("its annotation", || app.count(".sidebar .entry") == 1).await;
+    assert_eq!(app.text(".sidebar .entry .comment"), "Sent along.");
+    forget_everything();
+}
+
+#[wasm_bindgen_test]
+async fn annotations_alone_need_a_document_to_go_into() {
+    let app = mount().await;
+    pick_files(
+        &app,
+        &[(
+            "notes.jsonld",
+            "application/ld+json",
+            &annotation_on("finite"),
+        )],
+    );
+    until("the notice", || {
+        app.has(".notice")
+            && app
+                .text(".notice")
+                .contains("notes.jsonld holds annotations. Open the document they are about")
+    })
+    .await;
+    assert!(app.frame().is_none());
+    // What is neither is said to be so, and left alone.
+    pick_files(&app, &[("notes.txt", "text/plain", "Some words.")]);
+    until("the notice", || {
+        app.text(".notice")
+            .contains("notes.txt is neither an HTML document nor annotations")
+    })
+    .await;
+    // With a document open, they go into it.
+    app.open("toy.html", DOCUMENT).await;
+    pick_files(
+        &app,
+        &[(
+            "notes.jsonld",
+            "application/ld+json",
+            &annotation_on("finite"),
+        )],
+    );
+    until("the annotation", || app.count(".sidebar .entry") == 1).await;
+    forget_everything();
+}
+
+#[wasm_bindgen_test]
+async fn a_document_picked_with_other_files_opens_as_their_folder() {
+    const FLAT: &str = "<!doctype html><html><head><meta charset=utf-8><title>Flat</title></head>\
+        <body><p>Text of the report.</p><img src=\"figure.svg\" alt=\"\"></body></html>";
+    const B: &str = "<!doctype html><html><head><meta charset=utf-8><title>B</title></head>\
+        <body><p>Text of b.</p></body></html>";
+    let app = mount().await;
+    // A report and the figure it shows, picked side by side: it shows.
+    pick_files(
+        &app,
+        &[
+            ("flat.html", "text/html", FLAT),
+            ("figure.svg", "image/svg+xml", SQUARE),
+        ],
+    );
+    let width = |document: &Document| {
+        document
+            .query_selector("img")
+            .ok()
+            .flatten()
+            .and_then(|img| js_sys::Reflect::get(&img, &JsValue::from_str("naturalWidth")).ok())
+            .and_then(|width| width.as_f64())
+    };
+    until("the figure", || {
+        app.frame()
+            .is_some_and(|(_, document)| width(&document) == Some(40.0))
+    })
+    .await;
+    // Two documents with annotations: it asks which, and they go into it.
+    pick_files(
+        &app,
+        &[
+            ("a.html", "text/html", DOCUMENT),
+            ("b.html", "text/html", B),
+            (
+                "notes.jsonld",
+                "application/ld+json",
+                &annotation_on("Text of b."),
+            ),
+        ],
+    );
+    until("the question", || app.has(".chooser")).await;
+    app.press(".chooser", "b.html");
+    until("b, with its annotation", || {
+        app.text(".bar .document") == "b.html" && app.count(".sidebar .entry") == 1
+    })
+    .await;
+    forget_everything();
+}
+
+#[wasm_bindgen_test]
+async fn files_dropped_on_the_app_or_the_document_come_in() {
+    let app = mount().await;
+    // On the app, with nothing open yet.
+    assert!(drop_on(
+        &app.find("main"),
+        &files_of(&[("toy.html", "text/html", DOCUMENT)])
+    ));
+    until("the document", || app.frame().is_some()).await;
+    // On the document, whose drops the app's window never hears.
+    let (_, document) = app.frame().unwrap();
+    let notes = annotation_on("Let the alphabet be finite.");
+    assert!(drop_on(
+        &document,
+        &files_of(&[("notes.jsonld", "application/ld+json", &notes)])
+    ));
+    until("the annotation", || app.count(".sidebar .entry") == 1).await;
+    // Text is no files: it is left to whatever it is dropped on.
+    let words = web_sys::DataTransfer::new().unwrap();
+    words.set_data("text/plain", "Some words.").unwrap();
+    assert!(!drop_on(&app.find("main"), &words));
+    forget_everything();
+}
+
+#[wasm_bindgen_test]
+async fn a_dropped_folder_is_read_whole_with_its_paths() {
+    // A drop hands over the file system's entries, with callbacks, and a
+    // folder's entries in batches until an empty one; these stand in.
+    let folder = js_sys::Function::new_no_args(
+        "const file = (path, text) => ({
+            isDirectory: false, isFile: true, name: path.split('/').pop(), fullPath: path,
+            file: (ok) => ok(new File([text], path.split('/').pop())),
+        });
+        const folder = (path, entries) => ({
+            isDirectory: true, isFile: false, name: path.split('/').pop(), fullPath: path,
+            createReader: () => {
+                const batches = [entries.slice(0, 1), entries.slice(1), []];
+                return { readEntries: (ok) => ok(batches.shift()) };
+            },
+        });
+        return folder('/report', [
+            file('/report/report.html', 'html'),
+            folder('/report/report_files', [
+                file('/report/report_files/style.css', 'css'),
+                file('/report/report_files/figure.svg', 'svg'),
+            ]),
+        ]);",
+    )
+    .call0(&JsValue::NULL)
+    .unwrap();
+    let files = incoming::files_in(folder.unchecked_ref()).await;
+    let mut paths: Vec<String> = files.into_iter().map(|(path, _)| path).collect();
+    paths.sort();
+    assert_eq!(
+        paths,
+        [
+            "report.html",
+            "report_files/figure.svg",
+            "report_files/style.css"
+        ]
+    );
 }
 
 // ------------------------------------------------------------- the sidebar
