@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use html_annotator::{
-    Anchoring, Annotation, Identity, Math, Outline, Placed, Projection, Span, Unanchored,
+    Anchoring, Annotation, Identity, Math, Outline, Placed, Projection, Span, Unanchored, anchor,
     anchor_annotation, embed, ni, place_with, select, timestamp,
 };
 use leptos::prelude::*;
@@ -25,7 +25,7 @@ use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Document, HtmlIFrameElement, Window};
 
-use crate::dom::{self, Layer, Listener, Page, Painter, Rect};
+use crate::dom::{self, Layer, Listener, Page, Painter, Rect, Watcher};
 pub use settings::Settings;
 
 /// The bundled sample: the Quarto fixture of the test corpus.
@@ -33,6 +33,10 @@ const SAMPLE: &str = "samples/quarto-1.8.27.html";
 
 /// How long an annotation picked in the sidebar stays in focus.
 const FLASH: Duration = Duration::from_millis(1200);
+
+/// How long a page's scripts must leave it alone before it is read again: a
+/// script that builds a page in a burst of changes is read once, at the end.
+const QUIET: Duration = Duration::from_millis(150);
 
 /// Start the app on `<body>`.
 pub fn start() {
@@ -168,6 +172,8 @@ struct Frame {
     painter: Painter,
     /// Held for their `Drop`, which removes them along with the document.
     _listeners: Vec<Listener>,
+    /// Watching for the page's own scripts to change it, when they run.
+    _watcher: Option<Watcher>,
 }
 
 /// The interface's state, shared with its components as a context.
@@ -187,6 +193,9 @@ pub struct Ui {
     /// What was picked in the sidebar, in focus for a moment.
     flash: RwSignal<Vec<Span>>,
     flashes: StoredValue<u64>,
+    /// Counts the changes the page's scripts make, to read it again only
+    /// after the last.
+    changes: StoredValue<u64>,
     /// The annotation whose Delete was pressed once, waiting for a second
     /// press.
     pub confirming: RwSignal<Option<String>>,
@@ -252,6 +261,7 @@ impl Ui {
             tick: RwSignal::new(0),
             flash: RwSignal::new(Vec::new()),
             flashes: StoredValue::new(0),
+            changes: StoredValue::new(0),
             confirming: RwSignal::new(None),
             notice: RwSignal::new(None),
             restored: RwSignal::new(None),
@@ -419,15 +429,105 @@ impl Ui {
         .filter_map(Result::ok)
         .collect();
 
+        // With its scripts running, a page may rewrite itself after it
+        // loaded; read it again once it has been quiet for a moment.
+        let watcher = self
+            .settings
+            .with_untracked(|s| s.run_scripts)
+            .then(|| Watcher::new(&document, move || ui.changed()).ok())
+            .flatten();
+
+        // A change to the previous document, still waiting to be read, is
+        // moot now.
+        self.changes.set_value(self.changes.get_value() + 1);
         self.frame.set_value(Some(Frame {
             window,
             document,
             page,
             painter,
             _listeners: listeners,
+            _watcher: watcher,
         }));
         self.reading.set(Some(reading));
         self.restore(&opened.hash);
+    }
+
+    /// The document changed under the frame: read it again once the changes
+    /// stop, and anchor everything again in what it now says.
+    fn changed(&self) {
+        let generation = self.changes.get_value() + 1;
+        self.changes.set_value(generation);
+        let ui = *self;
+        set_timeout(
+            move || {
+                if ui.changes.get_value() == generation {
+                    ui.reread();
+                }
+            },
+            QUIET,
+        );
+    }
+
+    fn reread(&self) {
+        let page = self
+            .frame
+            .with_value(|frame| frame.as_ref().and_then(|f| Page::read(&f.document)));
+        let Some(page) = page else {
+            return;
+        };
+        let (projection, outline) = (page.projection.clone(), Arc::new(page.outline()));
+        let before = self
+            .reading
+            .with_untracked(|r| r.as_ref().map(|r| (r.projection.clone(), r.source.clone())));
+        self.frame.update_value(|frame| {
+            if let Some(f) = frame {
+                f.page = page;
+            }
+        });
+        // Overlays point at spans of the old text: each follows its text to
+        // where it went, unless the text is the same.
+        let unchanged = before
+            .as_ref()
+            .is_some_and(|(before, _)| before.as_str() == projection.as_str());
+        let follow = |span: Span| {
+            before
+                .as_ref()
+                .and_then(|(before, source)| refind(before, span, &projection, source.clone()))
+        };
+        let overlay = self.overlay.get_untracked();
+        let moved = match overlay.clone() {
+            _ if unchanged => overlay.clone(),
+            Overlay::None | Overlay::Editor(Editing::Existing(_)) => overlay.clone(),
+            Overlay::Menu(span) => follow(span).map_or(Overlay::None, Overlay::Menu),
+            Overlay::Popover { at, ids } => {
+                follow(at).map_or(Overlay::None, |at| Overlay::Popover { at, ids })
+            }
+            Overlay::Editor(Editing::New(span)) => match follow(span) {
+                Some(span) => Overlay::Editor(Editing::New(span)),
+                None => {
+                    // Not on whatever text now has those offsets: closed,
+                    // with the comment handed back rather than lost.
+                    let draft = self.draft.get_untracked();
+                    let mut notice = "The page changed the text you were commenting on. \
+                                      Select it again to comment."
+                        .to_string();
+                    if !draft.trim().is_empty() {
+                        notice.push_str(&format!(" Your comment was: {draft}"));
+                    }
+                    self.notice.set(Some(notice));
+                    Overlay::None
+                }
+            },
+        };
+        if moved != overlay {
+            self.overlay.set(moved);
+        }
+        self.reading.update(|reading| {
+            if let Some(r) = reading {
+                r.projection = projection;
+                r.outline = outline;
+            }
+        });
     }
 
     /// The title the document gives itself, for exports.
@@ -818,6 +918,19 @@ fn Welcome() -> impl IntoView {
                 <button on:click=move |_| ui.open_sample()>"Open the sample"</button>
             </p>
         </div>
+    }
+}
+
+/// Where the text at `span` of `before` is in `after`: found by its quote and
+/// context as an annotation's would be, and where that leaves several, the
+/// one nearest to where it was; `None` when it is gone.
+fn refind(before: &Projection, span: Span, after: &Projection, source: String) -> Option<Span> {
+    let target = select(before, span)?.into_target(source, None);
+    match anchor(after, &target, None) {
+        Anchoring::Anchored { spans, .. } => spans
+            .into_iter()
+            .min_by_key(|found| found.start.abs_diff(span.start)),
+        Anchoring::Unanchored(_) => None,
     }
 }
 

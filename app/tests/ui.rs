@@ -440,6 +440,81 @@ async fn page_scripts_run_only_when_asked() {
     until("the sandbox again", || sandbox() == "allow-same-origin").await;
 }
 
+#[wasm_bindgen_test]
+async fn what_page_scripts_change_later_is_read_again() {
+    // A page that adds a section in front of everything when told to, as a
+    // page's own script might once it has fetched something.
+    const LATER: &str = "<!doctype html><html><head><meta charset=utf-8></head>\
+        <body><p>The original paragraph stays.</p><script>\
+        addEventListener('message', function () {\
+            var h = document.createElement('h2'); h.textContent = 'Added section';\
+            var p = document.createElement('p'); p.textContent = 'Added later by a script.';\
+            document.body.prepend(h, p);\
+        })</script></body></html>";
+    let app = mount();
+    let toggle: web_sys::HtmlInputElement =
+        app.find(".settings input[name=scripts]").unchecked_into();
+    toggle.set_checked(true);
+    toggle.dispatch_event(&event("change")).unwrap();
+    let (window, document) = app.open("later.html", LATER).await;
+
+    // A highlight made before the change, and a comment being written.
+    select_text(&window, &document, "original", "paragraph");
+    until("the menu", || app.has(".overlay.menu")).await;
+    app.press(".overlay.menu", "Highlight");
+    until("the highlight", || app.count(".sidebar .entry") == 1).await;
+    assert!(!app.has(".sidebar .group"));
+    select_text(&window, &document, "stays", "stays");
+    until("the menu", || app.has(".overlay.menu")).await;
+    app.press(".overlay.menu", "Comment");
+    until("the editor", || app.has(".overlay.editor textarea")).await;
+    app.type_comment("Still here.");
+
+    window
+        .post_message(&JsValue::from_str("grow"), "*")
+        .unwrap();
+    // Read again: the highlight now falls under the new heading.
+    until("the new heading", || {
+        app.has(".sidebar .group") && app.text(".sidebar .group") == "Added section"
+    })
+    .await;
+
+    // Saved, the comment lands on the text it was begun on, not on whatever
+    // now has its old offsets (checked below with the rest).
+    app.press(".overlay.editor", "Save");
+    until("the comment", || app.count(".sidebar .entry") == 2).await;
+
+    // And what the script added can be annotated like the rest.
+    until("a menu on the added text", || {
+        select_text(&window, &document, "Added later", "script.");
+        app.has(".overlay.menu")
+    })
+    .await;
+    app.press(".overlay.menu", "Highlight");
+    until("the third", || app.count(".sidebar .entry") == 3).await;
+    let quotes = app
+        .root
+        .query_selector_all(".sidebar .entry blockquote")
+        .unwrap();
+    let quotes: Vec<String> = (0..quotes.length())
+        .filter_map(|i| quotes.get(i)?.text_content())
+        .collect();
+    assert_eq!(
+        quotes,
+        ["Added later by a script.", "original paragraph", "stays"]
+    );
+    assert_eq!(app.count(".sidebar .group"), 1);
+    assert_eq!(painted(&window, "html-annotator"), 3);
+
+    // Back off for the other tests, which share this origin's storage.
+    toggle.set_checked(false);
+    toggle.dispatch_event(&event("change")).unwrap();
+    until("the frame without scripts", || {
+        app.find("iframe").get_attribute("sandbox").as_deref() == Some("allow-same-origin")
+    })
+    .await;
+}
+
 // ------------------------------------------------------- phase 4: files
 
 /// What the app hands the browser to download, captured instead: the

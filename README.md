@@ -52,6 +52,9 @@ The design is in [Specification and plan.md](Specification%20and%20plan.md).
     in a `<script type="application/ld+json">`, still pure W3C data; opening
     it takes them out again and leaves the document byte for byte as it
     was, hash and all.
+  - *Pages that change themselves*: with the page's scripts on, the document
+    is read again whenever its scripts change its text, and every annotation
+    anchored again in what it now says.
 
 ## Layout
 

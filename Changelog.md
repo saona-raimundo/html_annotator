@@ -104,6 +104,12 @@ Also, we try to adhere to the [Conventional Commits specification](https://www.c
     collection (core: `embed`). Opening such a file takes the block out
     before hashing and showing it, so the document is byte for byte what was
     annotated, and merges what it carried with what this browser kept.
+  - Pages that change themselves: with the page's scripts on, a
+    `MutationObserver` watches the frame's text and structure, and once the
+    changes stop for 150 ms the document is read again and every annotation
+    anchored again. A menu, popover or comment being written follows its text
+    to where it went; a comment whose text is gone is handed back in a
+    notice rather than saved on whatever took its place.
 - The phase 0 spike in `app/`, with its findings in `app/README.md`. The
   interface replaced it in phase 3.
 - The first fixture family, `tests/quarto`, from phase 0.

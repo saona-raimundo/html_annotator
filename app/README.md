@@ -153,6 +153,14 @@ the app's floor rather than the core's.
 - **Turning page scripts on reloads the document.** A sandbox only applies
   from the frame's next navigation, and Leptos updates the frame in place, so
   the change sets the sandbox and then the frame's `srcdoc` again.
+- **A page that changes itself is read again once it is quiet.** With its
+  scripts on, a `MutationObserver` on `<body>` watches text and structure,
+  not attributes, so that painting (which marks formulas with attributes)
+  does not set it off; 150 ms after the last change the projection is read
+  again and every annotation anchored again. What floats over the page
+  follows its text by quote and context, the nearest occurrence where that
+  leaves several; with scripts off nothing can change the page, and nothing
+  watches it.
 
 ## Phase 0 findings
 

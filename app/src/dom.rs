@@ -747,3 +747,43 @@ impl Drop for Listener {
             .remove_event_listener_with_callback(self.event, self.closure.as_ref().unchecked_ref());
     }
 }
+
+/// Calls back when the text or the structure under `<body>` changes, until
+/// dropped.
+///
+/// For documents whose own scripts run: they may rewrite the page after it
+/// loaded, and the projection read at load then no longer matches it.
+/// Attributes are not watched, so painting (which marks formulas with
+/// attributes, and adds its stylesheet to `<head>`) does not set it off.
+pub struct Watcher {
+    observer: web_sys::MutationObserver,
+    _callback: Closure<dyn FnMut(js_sys::Array, web_sys::MutationObserver)>,
+}
+
+impl Watcher {
+    pub fn new(document: &Document, changed: impl FnMut() + 'static) -> Result<Watcher, JsValue> {
+        let body = document
+            .body()
+            .ok_or_else(|| JsValue::from_str("the document has no body"))?;
+        let mut changed = changed;
+        let callback = Closure::<dyn FnMut(js_sys::Array, web_sys::MutationObserver)>::new(
+            move |_: js_sys::Array, _: web_sys::MutationObserver| changed(),
+        );
+        let observer = web_sys::MutationObserver::new(callback.as_ref().unchecked_ref())?;
+        let options = web_sys::MutationObserverInit::new();
+        options.set_child_list(true);
+        options.set_character_data(true);
+        options.set_subtree(true);
+        observer.observe_with_options(&body, &options)?;
+        Ok(Watcher {
+            observer,
+            _callback: callback,
+        })
+    }
+}
+
+impl Drop for Watcher {
+    fn drop(&mut self) {
+        self.observer.disconnect();
+    }
+}
