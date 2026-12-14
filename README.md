@@ -55,6 +55,10 @@ The design is in [Specification and plan.md](Specification%20and%20plan.md).
   - *Pages that change themselves*: with the page's scripts on, the document
     is read again whenever its scripts change its text, and every annotation
     anchored again in what it now says.
+  - *KaTeX and MathJax*: formulas typeset by KaTeX or by MathJax 3 or 4,
+    with the page's scripts on or saved after they ran, are atomic,
+    highlighted and exported as TeX, as MathML formulas are; so is the TeX
+    Quarto leaves for MathJax, which a reader sees with scripts off.
 
 ## Layout
 
@@ -74,7 +78,8 @@ The design is in [Specification and plan.md](Specification%20and%20plan.md).
 - `app/`: the web app (Leptos and trunk), a crate and workspace of its own.
   `src/dom.rs` is the DOM layer and `src/ui/` the interface, tested in real
   browsers by `tests/dom.rs` and `tests/ui.rs`.
-- `tests/`: the fixture corpus (`plain`, `quarto`, `reanchor`), checked in
+- `tests/`: the fixture corpus (`plain`, `quarto`, `reanchor`, and `tex`,
+  `katex`, `mathjax3`, `mathjax4` for math drawn by scripts), checked in
   browsers by `app/tests/fixtures.rs`; and `w3c/`, the Recommendation's
   examples (`tests/w3c.rs`) and the W3C's conformance schemas
   (`tests/schemas.rs`). See [tests/README.md](tests/README.md).

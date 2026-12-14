@@ -1,0 +1,54 @@
+{
+  "fixture": "tex",
+  "kind": "projection",
+  "source": "source.qmd",
+  "provenance": "Rendered from source.qmd by Quarto with html-math-method: mathjax, pinned to MathJax 3.2.2, and minimal (justfile): the file as Quarto writes it, with the TeX in Pandoc's <span class=\"math\"> for MathJax to typeset in the browser. With the page's scripts off, as they are by default, nothing typesets it: the reader sees the TeX, delimiters and all, and that is what the projection holds. Each formula is atomic all the same, and the Markdown export shows its TeX without the delimiters.",
+  "projection": {
+    "formulas": 6,
+    "tex": 6,
+    "display": 1
+  },
+  "headings": [
+    "Formulas drawn by scripts",
+    "Rates",
+    "Sums"
+  ],
+  "quotes": [
+    {
+      "id": "inline-math",
+      "from": "converges at rate",
+      "to": "(1",
+      "exact": "converges at rate \\(O(1/n)\\)",
+      "heading": "Rates",
+      "markdown": "converges at rate $O(1/n)$",
+      "notes": "Stops inside an inline formula, which is taken whole."
+    },
+    {
+      "id": "starting-inside-math",
+      "from": "1/",
+      "to": "mean square",
+      "exact": "\\(O(1/n)\\) in mean square",
+      "heading": "Rates",
+      "markdown": "$O(1/n)$ in mean square",
+      "notes": "Starts inside a formula, which is taken whole from its start."
+    },
+    {
+      "id": "accent-and-function",
+      "from": "and ",
+      "to": "small",
+      "exact": "and \\(\\hat{p}\\) stays close to \\(\\sin x\\) while \\(x\\) is small",
+      "heading": "Rates",
+      "markdown": "and $\\hat{p}$ stays close to $\\sin x$ while $x$ is small",
+      "notes": "Three formulas, one with an accent and one with a function name."
+    },
+    {
+      "id": "display-math",
+      "from": "sample is",
+      "to": "\\sum",
+      "exact": "sample is \\[\nS_n = \\sum_{i=1}^{n} X_i,\n\\]",
+      "heading": "Sums",
+      "markdown": "sample is $$S_n = \\sum_{i=1}^{n} X_i,$$",
+      "notes": "Stops inside a display formula; its TeX, which Pandoc writes between newlines, comes out on one line."
+    }
+  ]
+}

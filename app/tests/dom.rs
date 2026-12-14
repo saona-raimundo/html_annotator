@@ -11,8 +11,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use html_annotator::{Span, select};
-use html_annotator_app::dom::{self, Layer, Listener, Page, Painter};
-use wasm_bindgen::JsCast;
+use html_annotator_app::dom::{self, Layer, Listener, Notation, Page, Painter};
+use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::*;
 use web_sys::{Document, Element, HtmlIFrameElement, Window};
@@ -587,4 +587,179 @@ async fn the_fixture_s_quote_exports_with_its_tex() {
         markdown.contains("\n> the value converges at rate $O(1/n)$\n"),
         "{markdown}"
     );
+}
+
+// ------------------------------------------------ formulas drawn by scripts
+
+/// KaTeX 0.19.1's rendering of "rate $O(1/n)$. Then", as in `tests/katex/`,
+/// with the rules of its stylesheet that matter here: the MathML hidden,
+/// the boxes inline blocks. "O(1/n)" is code points 5..11 of 17.
+const KATEX: &str = r#"<style>
+.katex .katex-mathml { border: 0; clip-path: inset(50%); height: 1px; overflow: hidden; padding: 0; position: absolute; width: 1px }
+.katex .katex-base { display: inline-block }
+</style><p style="font-size: 24px; margin: 8px">rate <span class="math inline"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>O</mi><mo stretchy="false">(</mo><mn>1</mn><mi mathvariant="normal">/</mi><mi>n</mi><mo stretchy="false">)</mo></mrow><annotation encoding="application/x-tex">O(1/n)</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height: 1em; vertical-align: -0.25em;"></span><span class="mord mathnormal" style="margin-right: 0.0278em;">O</span><span class="mopen">(</span><span class="mord">1/</span><span class="mord mathnormal">n</span><span class="mclose">)</span></span></span></span></span>. Then</p>"#;
+
+/// MathJax 3.2.2's rendering of the same, as in `tests/mathjax3/`: glyphs
+/// that CSS would draw, without a Text node among them, and the assistive
+/// MathML.
+const MATHJAX3: &str = r#"<p>rate <span class="math inline"><mjx-container class="MathJax" jax="CHTML"><mjx-math class="MJX-TEX" aria-hidden="true"><mjx-mi class="mjx-i"><mjx-c class="mjx-c1D442 TEX-I"></mjx-c></mjx-mi><mjx-mo class="mjx-n"><mjx-c class="mjx-c28"></mjx-c></mjx-mo><mjx-mn class="mjx-n"><mjx-c class="mjx-c31"></mjx-c></mjx-mn><mjx-texatom texclass="ORD"><mjx-mo class="mjx-n"><mjx-c class="mjx-c2F"></mjx-c></mjx-mo></mjx-texatom><mjx-mi class="mjx-i"><mjx-c class="mjx-c1D45B TEX-I"></mjx-c></mjx-mi><mjx-mo class="mjx-n"><mjx-c class="mjx-c29"></mjx-c></mjx-mo></mjx-math><mjx-assistive-mml unselectable="on" display="inline"><math xmlns="http://www.w3.org/1998/Math/MathML"><mi>O</mi><mo stretchy="false">(</mo><mn>1</mn><mrow data-mjx-texclass="ORD"><mo>/</mo></mrow><mi>n</mi><mo stretchy="false">)</mo></math></mjx-assistive-mml></mjx-container></span>. Then</p>"#;
+
+#[wasm_bindgen_test]
+fn katex_and_mathjax_are_read_from_the_mathml_they_hide() {
+    for (body, notation, tex) in [
+        (KATEX, Notation::Katex, Some("O(1/n)")),
+        (MATHJAX3, Notation::MathJax, None),
+    ] {
+        let page = Page::read(&parse(body)).unwrap();
+        // Once, and without the zero-width spaces of KaTeX's boxes.
+        assert_eq!(page.projection.as_str(), "rate O(1/n). Then");
+        let formula = &page.formulas()[0];
+        assert_eq!(formula.notation, notation);
+        assert_eq!(formula.span, Span::new(5, 11));
+        assert_eq!(formula.tex.as_deref(), tex);
+        assert!(!formula.display);
+    }
+}
+
+#[wasm_bindgen_test]
+fn tex_that_no_script_rendered_is_a_formula() {
+    let document = parse(
+        "<p>rate <span class=\"math inline\">\\(O(1/n)\\)</span>, sum \
+         <span class=\"math display\">\\[\nx+y\n\\]</span>, bare \
+         <span class=\"math inline\">O(1/n)</span>, plain \
+         <span class=\"math inline\"><em>x</em></span>.</p>",
+    );
+    let page = Page::read(&document).unwrap();
+    let found: Vec<_> = page
+        .formulas()
+        .iter()
+        .map(|f| (f.notation, f.tex.as_deref(), f.display))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (Notation::Tex, Some("O(1/n)"), false),
+            (Notation::Tex, Some("x+y"), true),
+            // As Pandoc leaves it for KaTeX, without delimiters.
+            (Notation::Tex, Some("O(1/n)"), false),
+        ],
+        "and Pandoc's own rendering, with elements, is not TeX"
+    );
+    // The reader sees the TeX, and the projection holds it as it is.
+    assert!(
+        page.projection
+            .as_str()
+            .starts_with("rate \\(O(1/n)\\), sum \\[\nx+y\n\\]")
+    );
+}
+
+#[wasm_bindgen_test]
+async fn a_selection_from_inside_what_katex_shows_takes_all_of_it() {
+    let f = Fixture::body(KATEX).await;
+    let page = f.page();
+    // From inside the "1/" that shows to the end of the paragraph. Its
+    // projected text, the MathML, lies before: without care, the selection
+    // would begin after the formula.
+    let shown = f.element(".katex-html .mord", 1).first_child().unwrap();
+    let last = f.element("p", 0).last_child().unwrap();
+    let range = f.document.create_range().unwrap();
+    range.set_start(&shown, 1).unwrap();
+    range.set_end(&last, 6).unwrap();
+    f.select(&range);
+    assert_eq!(
+        page.selection(&f.window, &f.document),
+        Some(Span::new(5, 17))
+    );
+}
+
+#[wasm_bindgen_test]
+async fn a_selection_into_mathjax_s_glyphs_takes_all_of_it() {
+    let f = Fixture::body(MATHJAX3).await;
+    let page = f.page();
+    // To the glyph "1", which is not text: an element boundary. The
+    // projected text, the assistive MathML, lies after: without care, the
+    // selection would end before the formula.
+    let first = f.element("p", 0).first_child().unwrap();
+    let range = f.document.create_range().unwrap();
+    range.set_start(&first, 0).unwrap();
+    range.set_end(&f.element("mjx-math mjx-mn", 0), 0).unwrap();
+    f.select(&range);
+    assert_eq!(
+        page.selection(&f.window, &f.document),
+        Some(Span::new(0, 11))
+    );
+}
+
+#[wasm_bindgen_test]
+async fn what_katex_shows_is_hit_and_measured() {
+    let f = Fixture::body(KATEX).await;
+    let page = f.page();
+    let shown = f.element(".katex-base", 0).get_bounding_client_rect();
+    let (x, y) = (
+        shown.left() + shown.width() / 2.0,
+        shown.top() + shown.height() / 2.0,
+    );
+    assert_eq!(page.hit(&f.document, x, y), Some(Span::new(5, 11)));
+
+    // The formula's box is the one that shows, not the hidden MathML's.
+    let rects = page.rects(&f.document, Span::new(5, 11));
+    assert_eq!(rects.len(), 1, "{rects:?}");
+    assert!((rects[0].left - shown.left()).abs() < 0.5, "{rects:?}");
+    assert!((rects[0].right - shown.right()).abs() < 0.5, "{rects:?}");
+    // And it falls in its place among the prose's.
+    let rects = page.rects(&f.document, Span::new(0, 17));
+    assert_eq!(rects.len(), 3, "{rects:?}");
+    assert!(rects[0].right <= rects[1].left + 0.5 && rects[1].right <= rects[2].left + 0.5);
+}
+
+#[wasm_bindgen_test]
+async fn formulas_drawn_by_scripts_are_coloured_on_what_shows() {
+    let body = format!("{KATEX}{MATHJAX3}<p>and <span class=\"math inline\">\\(x\\)</span></p>");
+    let f = Fixture::body(&body).await;
+    let page = f.page();
+    let painter = Painter::install(&f.window, &f.document).unwrap();
+    let everything = Span::new(0, page.projection.len());
+    painter
+        .paint(&page, Layer::Annotations, &[everything])
+        .unwrap();
+    assert_eq!(page.formulas().len(), 3);
+    let background = |selector: &str| {
+        f.window
+            .get_computed_style(&f.element(selector, 0))
+            .unwrap()
+            .unwrap()
+            .get_property_value("background-color")
+            .unwrap()
+    };
+    for coloured in [".katex-base", "mjx-math", "span.math:not(:has(*))"] {
+        assert_eq!(background(coloured), "rgba(255, 200, 0, 0.5)", "{coloured}");
+    }
+    // Not the blocks around them, which may be as wide as the page.
+    for plain in [".katex", ".katex-html", "mjx-container"] {
+        assert_eq!(background(plain), "rgba(0, 0, 0, 0)", "{plain}");
+    }
+}
+
+#[wasm_bindgen_test]
+async fn mathjax_3_s_tex_is_read_from_its_own_objects() {
+    let f = Fixture::body(MATHJAX3).await;
+    assert_eq!(f.page().formulas()[0].tex, None);
+    // MathJax 3.2.2's record of a formula, in the shape it has when the
+    // page's scripts run (dumped from `tests/mathjax3/` in Chrome): the
+    // container it typeset, the TeX, the input jax that read it.
+    let set = |object: &JsValue, key: &str, value: &JsValue| {
+        js_sys::Reflect::set(object, &JsValue::from_str(key), value).unwrap();
+    };
+    let object = || JsValue::from(js_sys::Object::new());
+    let (item, jax, document, startup, mathjax) =
+        (object(), object(), object(), object(), object());
+    set(&item, "typesetRoot", &f.element("mjx-container", 0));
+    set(&item, "math", &JsValue::from_str("O(1/n)"));
+    set(&jax, "name", &JsValue::from_str("TeX"));
+    set(&item, "inputJax", &jax);
+    set(&document, "math", &js_sys::Array::of1(&item));
+    set(&startup, "document", &document);
+    set(&mathjax, "startup", &startup);
+    set(&f.window, "MathJax", &mathjax);
+    assert_eq!(f.page().formulas()[0].tex.as_deref(), Some("O(1/n)"));
 }

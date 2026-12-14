@@ -1,0 +1,22 @@
+---
+title: "Formulas drawn by scripts"
+format:
+  html:
+    minimal: true
+    html-math-method:
+      method: mathjax
+      url: "https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-chtml-full.js"
+---
+
+## Rates
+
+Under assumption A2, the estimator converges at rate $O(1/n)$ in mean square,
+and $\hat{p}$ stays close to $\sin x$ while $x$ is small.
+
+## Sums
+
+The total of the sample is
+$$
+S_n = \sum_{i=1}^{n} X_i,
+$$
+which we divide by $n$.

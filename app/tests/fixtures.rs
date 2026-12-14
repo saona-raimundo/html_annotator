@@ -199,7 +199,9 @@ const AFTER: &str = "2026-11-02T09:00:00Z";
 #[wasm_bindgen_test]
 fn the_corpus_is_found() {
     let names: Vec<&str> = FAMILIES.iter().map(|family| family.name).collect();
-    for family in ["plain", "quarto", "reanchor"] {
+    for family in [
+        "plain", "quarto", "reanchor", "tex", "katex", "mathjax3", "mathjax4",
+    ] {
         assert!(names.contains(&family), "{family} missing from {names:?}");
     }
 }

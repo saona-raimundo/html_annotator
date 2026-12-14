@@ -110,6 +110,18 @@ Also, we try to adhere to the [Conventional Commits specification](https://www.c
     anchored again. A menu, popover or comment being written follows its text
     to where it went; a comment whose text is gone is handed back in a
     notice rather than saved on whatever took its place.
+  - KaTeX and MathJax, versions 3 and 4. A formula KaTeX or MathJax 3
+    typeset is read from the MathML it carries for screen readers, hidden,
+    as native MathML is, and not from what it draws for the eye, so that it
+    is never quoted twice; MathJax 4, which carries none, from its glyphs.
+    It is atomic as MathML is: a selection that starts or ends in what shows
+    takes it whole, a click on it hits all of it, and a highlight colours
+    the boxes that show it. Its TeX comes from KaTeX's annotation, from
+    MathJax 4's `data-latex`, or from MathJax 3's own objects while the
+    page's scripts run. TeX that no script typeset, in Pandoc's
+    `<span class="math">` as Quarto leaves it, is a formula too, exported
+    without its delimiters. Four fixture families: `tex`, `katex`,
+    `mathjax3` and `mathjax4`.
 - The phase 0 spike in `app/`, with its findings in `app/README.md`. The
   interface replaced it in phase 3.
 - The first fixture family, `tests/quarto`, from phase 0.

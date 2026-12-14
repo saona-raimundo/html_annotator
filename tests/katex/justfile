@@ -1,0 +1,27 @@
+# List available commands by default
+default:
+    @just --list --list-prefix "··· "
+
+# The browser that runs the page's scripts. A flatpak works too:
+#   CHROME="flatpak run --filesystem=$PWD com.google.Chrome" just render
+chrome := env("CHROME", "google-chrome")
+
+# Render source.qmd with the installed Quarto, let KaTeX typeset it in
+# headless Chrome, and save the DOM it leaves into producers/
+#
+# The DOM is what a reader sees with the page's scripts on, and what a page
+# saved after they ran holds. Named by the versions of Quarto, of KaTeX
+# (pinned by its URL in source.qmd) and of Chrome.
+render:
+    #!/usr/bin/env sh
+    set -eu
+    quarto_version="$(quarto --version)"
+    katex_version="$(grep -o 'katex@[0-9.]*[0-9]' source.qmd | cut -d@ -f2)"
+    chrome_version="$({{chrome}} --version 2>/dev/null | grep -o 'Chrom[a-z]* [0-9]*' | grep -o '[0-9]*$')"
+    quarto render source.qmd --to html
+    mkdir -p producers
+    out="producers/quarto-${quarto_version}-katex-${katex_version}-chrome-${chrome_version}.html"
+    # A wrapper such as flatpak's may print to stdout before the document.
+    {{chrome}} --headless=new --virtual-time-budget=20000 --dump-dom "file://$PWD/source.html" 2>/dev/null \
+        | sed -n '/^<!DOCTYPE/,$p' > "$out"
+    rm source.html

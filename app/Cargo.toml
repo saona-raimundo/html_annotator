@@ -86,6 +86,7 @@ serde = { version = "1", features = ["derive"] }
 # DOMParser parses with scripting disabled, as the sandboxed frame does, and
 # gives a document without the cost of a frame where no layout is needed.
 web-sys = { version = "0.3", features = [
+    "CssStyleDeclaration",
     "DataTransferItem",
     "DataTransferItemList",
     "DomParser",

@@ -1,0 +1,54 @@
+{
+  "fixture": "katex",
+  "kind": "projection",
+  "source": "source.qmd",
+  "provenance": "Rendered from source.qmd by Quarto with html-math-method: katex, pinned to KaTeX 0.19.1, and minimal, typeset by KaTeX in headless Chrome, and saved as the DOM it left (justfile): what a reader sees with the page's scripts on. KaTeX writes each formula twice: as MathML for screen readers, hidden, with its TeX in an annotation, and as HTML for the eye. The projection holds the MathML's token text, as for native MathML, and not the HTML's, so that no formula is quoted twice: \\hat{p} is p followed by ^, and \\sin x is sin, U+2061 FUNCTION APPLICATION, x.",
+  "projection": {
+    "formulas": 6,
+    "tex": 6,
+    "display": 1
+  },
+  "headings": [
+    "Formulas drawn by scripts",
+    "Rates",
+    "Sums"
+  ],
+  "quotes": [
+    {
+      "id": "inline-math",
+      "from": "converges at rate",
+      "to": "(1",
+      "exact": "converges at rate O(1/n)",
+      "heading": "Rates",
+      "markdown": "converges at rate $O(1/n)$",
+      "notes": "Stops inside an inline formula, which is taken whole."
+    },
+    {
+      "id": "starting-inside-math",
+      "from": "1/",
+      "to": "mean square",
+      "exact": "O(1/n) in mean square",
+      "heading": "Rates",
+      "markdown": "$O(1/n)$ in mean square",
+      "notes": "Starts inside a formula, which is taken whole from its start."
+    },
+    {
+      "id": "accent-and-function",
+      "from": "and ",
+      "to": "small",
+      "exact": "and p^ stays close to sin\u2061x while x is small",
+      "heading": "Rates",
+      "markdown": "and $\\hat{p}$ stays close to $\\sin x$ while $x$ is small",
+      "notes": "Three formulas, one with an accent and one with a function name."
+    },
+    {
+      "id": "display-math",
+      "from": "sample is",
+      "to": "∑",
+      "exact": "sample is Sn=∑i=1nXi,",
+      "heading": "Sums",
+      "markdown": "sample is $$S_n = \\sum_{i=1}^{n} X_i,$$",
+      "notes": "Stops inside a display formula; its TeX, which Pandoc writes between newlines, comes out on one line."
+    }
+  ]
+}

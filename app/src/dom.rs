@@ -39,7 +39,7 @@ pub struct Page {
     pub projection: Arc<Projection>,
     /// Every non-empty Text node in the projection, in document order.
     pieces: Vec<Piece>,
-    /// Every outermost `<math>` with rendered text, in document order.
+    /// Every outermost formula with projected text, in document order.
     formulas: Vec<Formula>,
     /// Every `<h1>` to `<h6>` with text, in document order.
     headings: Vec<Heading>,
@@ -65,22 +65,51 @@ struct Piece {
     data: String,
 }
 
-/// A `<math>` element.
+/// A formula: native MathML, KaTeX's or MathJax's rendering of TeX, or TeX
+/// that no script rendered.
 ///
 /// Atomic: a selection never holds part of one. Highlighted whole, by an
 /// attribute on the element rather than a highlight range, because browsers
 /// do not paint `::highlight()` on stretchy operators (see
-/// `escalations/mathml-highlight`). And the source of the TeX the Markdown
-/// export shows in place of the rendered text.
+/// `escalations/mathml-highlight`) and MathJax 3 draws its glyphs from CSS,
+/// with no text to paint. And the source of the TeX the Markdown export
+/// shows in place of the rendered text.
 pub struct Formula {
     element: Element,
+    pub notation: Notation,
+    /// Where its projected text lies when that is hidden from the eye, as
+    /// KaTeX's MathML and MathJax 3's assistive MathML are. What shows is the
+    /// rest of `element`, and its text is not projected.
+    hidden: Option<Element>,
     /// Where its rendered text lies in the projection. Never empty.
     pub span: Span,
-    /// `<annotation encoding="application/x-tex">`, trimmed: Pandoc puts the
-    /// TeX of display math between newlines.
+    /// Its TeX, trimmed: Pandoc puts the TeX of display math between
+    /// newlines. `None` where the page does not carry it.
     pub tex: Option<String>,
-    /// `display="block"`, which the export writes as `$$…$$`.
+    /// Display rather than inline math, which the export writes as `$$…$$`.
     pub display: bool,
+}
+
+/// How a page writes a formula, each with its own answer to what the
+/// projection reads, what the eye sees, and where the TeX is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Notation {
+    /// `<math>`: its rendered text, the first element of each `<semantics>`,
+    /// and the TeX of its `<annotation encoding="application/x-tex">`.
+    MathMl,
+    /// KaTeX's `<span class="katex">`, with the MathML it carries for screen
+    /// readers: hidden, and read as native MathML is, TeX and all. Its HTML
+    /// is what shows.
+    Katex,
+    /// MathJax's `<mjx-container>`. Version 3 carries assistive MathML,
+    /// hidden, and draws its glyphs from CSS, so that no text shows; it keeps
+    /// the TeX in its own objects, read while the page's scripts run.
+    /// Version 4 writes its glyphs as text, in visual order, with the TeX in
+    /// `data-latex`.
+    MathJax,
+    /// Pandoc's `<span class="math inline">` or `display`, holding TeX as
+    /// text for a script that has not run: the reader sees the TeX itself.
+    Tex,
 }
 
 impl Page {
@@ -94,7 +123,11 @@ impl Page {
     ///   rendered formula. The rest is its TeX and other encodings. The
     ///   specification says "the first child"; pretty-printed MathML puts a
     ///   whitespace Text node first, and taken literally the rule would keep
-    ///   that and drop the formula.
+    ///   that and drop the formula;
+    /// * what KaTeX and MathJax 3 draw for the eye, since they also carry the
+    ///   formula as MathML for screen readers, hidden: that MathML is read,
+    ///   as native MathML is, and the formula is not quoted twice. See
+    ///   [`Notation`].
     ///
     /// `<noscript>` content is displayed in the frame, since its scripts are
     /// off, but it is not projected: with scripts on it is a single raw Text
@@ -105,7 +138,10 @@ impl Page {
     /// exhaust the stack.
     pub fn read(document: &Document) -> Option<Page> {
         let body = document.body()?;
-        let mut reader = Reader::default();
+        let mut reader = Reader {
+            typeset: typeset_by_mathjax(document),
+            ..Reader::default()
+        };
         reader.read(&body);
         Some(Page {
             projection: Arc::new(Projection::new(reader.text)),
@@ -132,37 +168,46 @@ impl Page {
         }
     }
 
-    /// The boxes `span` occupies in the frame's viewport, one per line.
+    /// The boxes `span` occupies in the frame's viewport, one per line, in
+    /// document order.
+    ///
+    /// A formula whose projected text is hidden gives the boxes that show it
+    /// instead: hidden text is laid out somewhere, at some size, but not
+    /// where the formula is seen.
     pub fn rects(&self, document: &Document, span: Span) -> Vec<Rect> {
-        let Some(range) = self.range_of(document, span) else {
-            return Vec::new();
-        };
-        let rects: Vec<Rect> = range
-            .get_client_rects()
-            .map(|list| {
-                (0..list.length())
-                    .filter_map(|i| list.get(i))
-                    .filter(|rect| rect.width() > 0.0 || rect.height() > 0.0)
-                    .map(|rect| Rect {
-                        left: rect.left(),
-                        top: rect.top(),
-                        right: rect.right(),
-                        bottom: rect.bottom(),
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let mut rects = Vec::new();
+        let mut from = span.start;
+        for formula in self
+            .formulas
+            .iter()
+            .filter(|formula| formula.hidden.is_some() && formula.span.overlaps(span))
+        {
+            if formula.span.start > from {
+                rects.extend(self.text_rects(document, Span::new(from, formula.span.start)));
+            }
+            for element in formula.boxes() {
+                rects.extend(client_rects(&element.get_client_rects()));
+            }
+            from = formula.span.end;
+        }
+        if from < span.end {
+            rects.extend(self.text_rects(document, Span::new(from, span.end)));
+        }
         if !rects.is_empty() {
             return rects;
         }
         // A collapsed range has no client rects, only a bounding one.
-        let rect = range.get_bounding_client_rect();
-        vec![Rect {
-            left: rect.left(),
-            top: rect.top(),
-            right: rect.right(),
-            bottom: rect.bottom(),
-        }]
+        let Some(range) = self.range_of(document, span) else {
+            return Vec::new();
+        };
+        vec![Rect::of(&range.get_bounding_client_rect())]
+    }
+
+    fn text_rects(&self, document: &Document, span: Span) -> Vec<Rect> {
+        self.range_of(document, span)
+            .and_then(|range| range.get_client_rects())
+            .map(|list| client_rects(&list))
+            .unwrap_or_default()
     }
 
     pub fn text_nodes(&self) -> usize {
@@ -189,15 +234,17 @@ impl Page {
         }
         let first = selection.get_range_at(0).ok()?;
         let last = selection.get_range_at(selection.range_count() - 1).ok()?;
-        let start = self.locate(
+        let start = self.edge(
             document,
             &first.start_container().ok()?,
             first.start_offset().ok()?,
+            true,
         )?;
-        let end = self.locate(
+        let end = self.edge(
             document,
             &last.end_container().ok()?,
             last.end_offset().ok()?,
+            false,
         )?;
         let span = Span::new(start, end.max(start)).widen_over(self.formula_spans());
         let span = self.projection.snap(span);
@@ -238,15 +285,16 @@ impl Page {
     /// in the margin. So both neighbours of the gap are measured, and the
     /// point must fall inside one of their boxes.
     pub fn hit(&self, document: &Document, x: f64, y: f64) -> Option<Span> {
-        if let Some(math) = document
-            .element_from_point(x as f32, y as f32)
-            .and_then(|element| element.closest("math").ok().flatten())
-        {
-            return self
+        // Only near a formula is it worth asking each whether it holds the
+        // point.
+        if let Some(element) = document.element_from_point(x as f32, y as f32)
+            && element.closest(FORMULAS).ok().flatten().is_some()
+            && let Some(formula) = self
                 .formulas
                 .iter()
-                .find(|formula| formula.element == math)
-                .map(|formula| formula.span);
+                .find(|formula| formula.element.contains(Some(&element)))
+        {
+            return Some(formula.span);
         }
 
         // Chrome 128 and Firefox 20 have it; calling a missing method through
@@ -281,22 +329,55 @@ impl Page {
 
     /// Scroll the frame so that `span` is in the middle of the view.
     pub fn scroll_to(&self, document: &Document, span: Span) {
-        let Some(node) = self
-            .range_of(document, span)
-            .and_then(|range| range.start_container().ok())
-        else {
-            return;
-        };
-        let element = match as_element(&node) {
-            Some(element) => element.clone(),
-            None => match node.parent_element() {
-                Some(parent) => parent,
-                None => return,
-            },
+        // A formula's projected text may be hidden, and laid out elsewhere.
+        let element = if let Some(formula) = self
+            .formulas
+            .iter()
+            .find(|formula| formula.span.start <= span.start && span.start < formula.span.end)
+        {
+            formula.element.clone()
+        } else {
+            let Some(node) = self
+                .range_of(document, span)
+                .and_then(|range| range.start_container().ok())
+            else {
+                return;
+            };
+            match as_element(&node) {
+                Some(element) => element.clone(),
+                None => match node.parent_element() {
+                    Some(parent) => parent,
+                    None => return,
+                },
+            }
         };
         let options = web_sys::ScrollIntoViewOptions::new();
         options.set_block(web_sys::ScrollLogicalPosition::Center);
         element.scroll_into_view_with_scroll_into_view_options(&options);
+    }
+
+    /// Code point of a selection's boundary: as [`Page::locate`] has it,
+    /// except in what a formula shows but does not project (KaTeX's HTML,
+    /// MathJax 3's glyphs). There it is the formula's start, or its end for
+    /// the end of a selection: `locate` would put it before the hidden text
+    /// or after it, and the formula would fall out of a selection that
+    /// begins or ends inside it.
+    fn edge(
+        &self,
+        document: &Document,
+        container: &Node,
+        offset: u32,
+        is_start: bool,
+    ) -> Option<usize> {
+        match self
+            .formulas
+            .iter()
+            .find(|formula| formula.shows(container))
+        {
+            Some(formula) if is_start => Some(formula.span.start),
+            Some(formula) => Some(formula.span.end),
+            None => self.locate(document, container, offset),
+        }
     }
 
     /// Code point of the projection at a DOM boundary point.
@@ -350,8 +431,8 @@ impl Page {
 /// One step of the walk over the document.
 enum Step {
     Visit(Node),
-    /// Leaving an outermost `<math>`, which began at this code point.
-    LeaveMath(Element, usize),
+    /// Leaving an outermost formula, which began at this code point.
+    LeaveFormula(Element, Notation, usize),
     /// Leaving the heading at this index of `Reader::headings`.
     LeaveHeading(usize),
 }
@@ -363,22 +444,32 @@ struct Reader {
     pieces: Vec<Piece>,
     formulas: Vec<Formula>,
     headings: Vec<Heading>,
+    /// What MathJax typeset, and from which TeX.
+    typeset: Vec<(Element, String)>,
 }
 
 impl Reader {
     fn read(&mut self, body: &Element) {
         let mut steps = Vec::new();
         push_children(&mut steps, body);
-        let mut in_math = false;
+        let mut in_formula = false;
 
         while let Some(step) = steps.pop() {
             let node = match step {
                 Step::Visit(node) => node,
-                Step::LeaveMath(element, start) => {
-                    in_math = false;
+                Step::LeaveFormula(element, notation, start) => {
+                    in_formula = false;
                     if self.len > start {
-                        self.formulas
-                            .push(Formula::new(element, Span::new(start, self.len)));
+                        let mut formula =
+                            Formula::new(element, notation, Span::new(start, self.len));
+                        if formula.tex.is_none() && notation == Notation::MathJax {
+                            formula.tex = self
+                                .typeset
+                                .iter()
+                                .find(|(root, _)| *root == formula.element)
+                                .and_then(|(_, tex)| trimmed(tex));
+                        }
+                        self.formulas.push(formula);
                     }
                     continue;
                 }
@@ -391,19 +482,23 @@ impl Reader {
                 Node::TEXT_NODE => self.text(node.unchecked_ref()),
                 Node::ELEMENT_NODE => {
                     let element: &Element = node.unchecked_ref();
+                    // A formula nested in another, through <mtext> and HTML,
+                    // is part of the outer one.
+                    if !in_formula && let Some(notation) = Notation::of(element) {
+                        in_formula = true;
+                        steps.push(Step::LeaveFormula(element.clone(), notation, self.len));
+                        match notation.text(element) {
+                            Some(part) => steps.push(Step::Visit(part.into())),
+                            None => push_children(&mut steps, element),
+                        }
+                        continue;
+                    }
                     match element.local_name().as_str() {
                         "script" | "style" | "noscript" | "template" => {}
                         "semantics" if is_mathml(element) => {
                             if let Some(first) = element.first_element_child() {
                                 steps.push(Step::Visit(first.into()));
                             }
-                        }
-                        // A formula nested in another, through <mtext> and
-                        // HTML, is part of the outer one.
-                        "math" if is_mathml(element) && !in_math => {
-                            in_math = true;
-                            steps.push(Step::LeaveMath(element.clone(), self.len));
-                            push_children(&mut steps, element);
                         }
                         // Its span ends where its text does, so a heading
                         // reads as the projection shows it: no hidden TeX,
@@ -453,22 +548,236 @@ fn push_children(steps: &mut Vec<Step>, parent: &Node) {
     }
 }
 
+/// Elements that may be, or hold, a formula: for hit-testing, a quick test
+/// before asking every formula.
+const FORMULAS: &str = "math, .katex, mjx-container, .math";
+
 impl Formula {
-    fn new(element: Element, span: Span) -> Self {
-        let tex = element
-            .query_selector(":scope > semantics > annotation[encoding='application/x-tex' i]")
-            .ok()
-            .flatten()
-            .and_then(|annotation| annotation.text_content())
-            .map(|tex| tex.trim().to_string());
-        let display = element
-            .get_attribute("display")
-            .is_some_and(|display| display.eq_ignore_ascii_case("block"));
+    fn new(element: Element, notation: Notation, span: Span) -> Self {
         Formula {
-            element,
+            notation,
+            hidden: notation.hidden(&element),
             span,
-            tex,
-            display,
+            tex: notation.tex(&element),
+            display: notation.display(&element),
+            element,
+        }
+    }
+
+    /// Whether `node` is in what this formula shows but does not project.
+    fn shows(&self, node: &Node) -> bool {
+        self.hidden
+            .as_ref()
+            .is_some_and(|hidden| self.element.contains(Some(node)) && !hidden.contains(Some(node)))
+    }
+
+    /// The boxes that show it, as wide as the formula, which `STYLE`
+    /// colours when it is highlighted: the same selectors.
+    fn boxes(&self) -> Vec<Element> {
+        let selector = match self.notation {
+            Notation::MathMl => ":scope > *",
+            Notation::Katex => ":scope > .katex-html > :is(.base, .katex-base)",
+            Notation::MathJax => ":scope > :is(mjx-math, svg)",
+            Notation::Tex => return vec![self.element.clone()],
+        };
+        let boxes: Vec<Element> = self
+            .element
+            .query_selector_all(selector)
+            .map(|list| {
+                (0..list.length())
+                    .filter_map(|i| list.get(i))
+                    .filter_map(|node| as_element(&node).cloned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if boxes.is_empty() {
+            vec![self.element.clone()]
+        } else {
+            boxes
+        }
+    }
+}
+
+impl Notation {
+    /// How `element` writes a formula, if it is one.
+    ///
+    /// KaTeX counts only with its MathML, as it is by default: without it
+    /// there is nothing but glyphs to read. Pandoc's `<span class="math">`
+    /// counts only while it holds nothing but text: once a script rendered
+    /// it, the rendering inside is the formula.
+    fn of(element: &Element) -> Option<Notation> {
+        let matches = |selector: &str| element.matches(selector).unwrap_or(false);
+        match element.local_name().as_str() {
+            "math" if is_mathml(element) => Some(Notation::MathMl),
+            "mjx-container" => Some(Notation::MathJax),
+            "span" if matches(".katex") && child(element, ".katex-mathml").is_some() => {
+                Some(Notation::Katex)
+            }
+            "span"
+                if matches(".math.inline, .math.display")
+                    && element.first_element_child().is_none() =>
+            {
+                Some(Notation::Tex)
+            }
+            _ => None,
+        }
+    }
+
+    /// The part of `element` whose text is projected, when not all of it.
+    ///
+    /// MathJax 4 has no assistive MathML; then its glyphs are read, and
+    /// nothing else it may add, such as speech for screen readers.
+    fn text(self, element: &Element) -> Option<Element> {
+        match self {
+            Notation::MathMl | Notation::Tex => None,
+            Notation::Katex => child(element, ".katex-mathml"),
+            Notation::MathJax => {
+                child(element, "mjx-assistive-mml").or_else(|| child(element, "mjx-math"))
+            }
+        }
+    }
+
+    /// The part whose text is projected but hidden from the eye.
+    fn hidden(self, element: &Element) -> Option<Element> {
+        match self {
+            Notation::Katex => child(element, ".katex-mathml"),
+            Notation::MathJax => child(element, "mjx-assistive-mml"),
+            Notation::MathMl | Notation::Tex => None,
+        }
+    }
+
+    fn tex(self, element: &Element) -> Option<String> {
+        const TEX: &str = "semantics > annotation[encoding='application/x-tex' i]";
+        let tex = match self {
+            Notation::MathMl => text_of(element, &format!(":scope > {TEX}")),
+            Notation::Katex => text_of(element, &format!(":scope > .katex-mathml > math > {TEX}")),
+            Notation::MathJax => child(element, "mjx-math")
+                .and_then(|math| math.get_attribute("data-latex"))
+                .or_else(|| {
+                    text_of(
+                        element,
+                        &format!(":scope > mjx-assistive-mml > math > {TEX}"),
+                    )
+                }),
+            Notation::Tex => element
+                .text_content()
+                .map(|text| without_delimiters(&text).to_string()),
+        }?;
+        trimmed(&tex)
+    }
+
+    fn display(self, element: &Element) -> bool {
+        let attribute = |name: &str, value: &str| {
+            element
+                .get_attribute(name)
+                .is_some_and(|found| found.eq_ignore_ascii_case(value))
+        };
+        match self {
+            Notation::MathMl => attribute("display", "block"),
+            Notation::Katex => element
+                .parent_element()
+                .is_some_and(|parent| parent.matches(".katex-display").unwrap_or(false)),
+            Notation::MathJax => attribute("display", "true"),
+            Notation::Tex => element.matches(".display").unwrap_or(false),
+        }
+    }
+}
+
+/// TeX without the whitespace around it, which Pandoc puts there for display
+/// math; `None` when nothing is left.
+fn trimmed(tex: &str) -> Option<String> {
+    let tex = tex.trim();
+    (!tex.is_empty()).then(|| tex.to_string())
+}
+
+/// Every formula MathJax typeset from TeX, its `<mjx-container>` and that
+/// TeX, as MathJax's own objects record them.
+///
+/// MathJax 3 writes no TeX into the page; it keeps it in
+/// `MathJax.startup.document.math`, documented API, which is there only
+/// while the page's scripts run (as they must, for MathJax to typeset at
+/// all). Reading it runs no code of the page's that its scripts could not
+/// run anyway: with scripts on, they can reach this app. Empty for any
+/// other page, and for any other shape of object.
+fn typeset_by_mathjax(document: &Document) -> Vec<(Element, String)> {
+    let get = |object: &JsValue, key: &str| {
+        js_sys::Reflect::get(object, &JsValue::from_str(key))
+            .ok()
+            .filter(|value| value.is_object() || value.is_string())
+    };
+    let Some(list) = document
+        .default_view()
+        .and_then(|window| get(&window, "MathJax"))
+        .and_then(|mathjax| get(&mathjax, "startup"))
+        .and_then(|startup| get(&startup, "document"))
+        .and_then(|mathjax_document| get(&mathjax_document, "math"))
+    else {
+        return Vec::new();
+    };
+    let Ok(Some(items)) = js_sys::try_iter(&list) else {
+        return Vec::new();
+    };
+    items
+        .filter_map(Result::ok)
+        .filter(|item| {
+            get(item, "inputJax")
+                .and_then(|jax| get(&jax, "name"))
+                .and_then(|name| name.as_string())
+                .as_deref()
+                == Some("TeX")
+        })
+        .filter_map(|item| {
+            let root = get(&item, "typesetRoot").filter(|root| root.is_object())?;
+            let tex = get(&item, "math")?.as_string()?;
+            Some((root.unchecked_into(), tex))
+        })
+        .collect()
+}
+
+/// The child of `element` that `selector` matches.
+fn child(element: &Element, selector: &str) -> Option<Element> {
+    element
+        .query_selector(&format!(":scope > {selector}"))
+        .ok()
+        .flatten()
+}
+
+/// The text of the first descendant of `element` that `selector` matches.
+fn text_of(element: &Element, selector: &str) -> Option<String> {
+    element
+        .query_selector(selector)
+        .ok()
+        .flatten()
+        .and_then(|found| found.text_content())
+}
+
+/// TeX as Pandoc writes it for a script to render: between `\(` and `\)`,
+/// between `\[` and `\]`, or bare, as it does for KaTeX.
+fn without_delimiters(text: &str) -> &str {
+    let text = text.trim();
+    [("\\(", "\\)"), ("\\[", "\\]")]
+        .into_iter()
+        .find_map(|(open, close)| text.strip_prefix(open)?.strip_suffix(close))
+        .unwrap_or(text)
+}
+
+/// The boxes of a list, leaving out the empty ones that a line break or a
+/// collapsed element gives.
+fn client_rects(list: &web_sys::DomRectList) -> Vec<Rect> {
+    (0..list.length())
+        .filter_map(|i| list.get(i))
+        .filter(|rect| rect.width() > 0.0 || rect.height() > 0.0)
+        .map(|rect| Rect::of(&rect))
+        .collect()
+}
+
+impl Rect {
+    fn of(rect: &web_sys::DomRect) -> Rect {
+        Rect {
+            left: rect.left(),
+            top: rect.top(),
+            right: rect.right(),
+            bottom: rect.bottom(),
         }
     }
 }
@@ -603,14 +912,22 @@ impl Layer {
 /// The styles of both layers, prose and formulas alike.
 ///
 /// Background colour only: Firefox paints neither `text-decoration` nor
-/// `text-shadow` on a highlight yet. A formula is marked on its children, not
-/// on `<math>` itself: display math is a block box as wide as the page, and
-/// its single child (`<semantics>` or `<mrow>`) is as wide as the formula.
+/// `text-shadow` on a highlight yet. A formula is marked on the boxes that
+/// show it (`Formula::boxes`), not on its element: display math is a block
+/// box as wide as the page, in MathML as in KaTeX and MathJax, while those
+/// boxes are as wide as the formula. KaTeX named its boxes `base` until
+/// 0.19, and `katex-base` since.
 const STYLE: &str = "
 ::highlight(html-annotator) { background-color: rgb(255 200 0 / 0.5); }
 ::highlight(html-annotator-focus) { background-color: rgb(255 120 0 / 0.55); }
-math[data-html-annotator] > * { background-color: rgb(255 200 0 / 0.5); }
-math[data-html-annotator-focus] > * { background-color: rgb(255 120 0 / 0.55); }
+math[data-html-annotator] > *,
+.katex[data-html-annotator] > .katex-html > :is(.base, .katex-base),
+mjx-container[data-html-annotator] > :is(mjx-math, svg),
+span.math[data-html-annotator] { background-color: rgb(255 200 0 / 0.5); }
+math[data-html-annotator-focus] > *,
+.katex[data-html-annotator-focus] > .katex-html > :is(.base, .katex-base),
+mjx-container[data-html-annotator-focus] > :is(mjx-math, svg),
+span.math[data-html-annotator-focus] { background-color: rgb(255 120 0 / 0.55); }
 ";
 
 /// Paints highlights into one document.

@@ -1,0 +1,54 @@
+{
+  "fixture": "mathjax4",
+  "kind": "projection",
+  "source": "source.qmd",
+  "provenance": "Rendered from source.qmd by Quarto with html-math-method: mathjax, pinned to MathJax 4.1.3, and minimal, typeset by MathJax in headless Chrome, and saved as the DOM it left (justfile): what a reader sees with the page's scripts on. MathJax 4 writes its glyphs as text, in the order it lays them out, and carries no MathML: the projection holds those glyphs. Letters are mathematical italic (𝑂 is U+1D442), its semantic enrichment adds U+2062 INVISIBLE TIMES after O, an accent comes before its base (ˆ is U+02C6), and a sum's upper limit before the sum. The TeX is in data-latex.",
+  "projection": {
+    "formulas": 6,
+    "tex": 6,
+    "display": 1
+  },
+  "headings": [
+    "Formulas drawn by scripts",
+    "Rates",
+    "Sums"
+  ],
+  "quotes": [
+    {
+      "id": "inline-math",
+      "from": "converges at rate",
+      "to": "(1",
+      "exact": "converges at rate 𝑂\u2062(1/𝑛)",
+      "heading": "Rates",
+      "markdown": "converges at rate $O(1/n)$",
+      "notes": "Stops inside an inline formula, which is taken whole."
+    },
+    {
+      "id": "starting-inside-math",
+      "from": "1/",
+      "to": "mean square",
+      "exact": "𝑂\u2062(1/𝑛) in mean square",
+      "heading": "Rates",
+      "markdown": "$O(1/n)$ in mean square",
+      "notes": "Starts inside a formula, which is taken whole from its start."
+    },
+    {
+      "id": "accent-and-function",
+      "from": "and ",
+      "to": "small",
+      "exact": "and ˆ𝑝 stays close to sin\u2061𝑥 while 𝑥 is small",
+      "heading": "Rates",
+      "markdown": "and $\\hat{p}$ stays close to $\\sin x$ while $x$ is small",
+      "notes": "Three formulas, one with an accent and one with a function name."
+    },
+    {
+      "id": "display-math",
+      "from": "sample is",
+      "to": "∑",
+      "exact": "sample is 𝑆𝑛=𝑛∑𝑖=1𝑋𝑖,",
+      "heading": "Sums",
+      "markdown": "sample is $$S_n = \\sum_{i=1}^{n} X_i,$$",
+      "notes": "Stops inside a display formula; its TeX, which Pandoc writes between newlines, comes out on one line."
+    }
+  ]
+}

@@ -13,6 +13,10 @@ rendering or a whole family needs no change to the test.
 | `plain` | HTML written by hand to exercise every rule of the text projection: entities, comments, `<script>`, `<style>`, `<noscript>`, `<template>`, `<pre>`, `<br>`, a table, right-to-left text, pretty-printed MathML, MathML without TeX, a repeated phrase. Its whole projection is stated, derived from the HTML parsing rules. | `handwritten.html` |
 | `quarto` | A Quarto report with inline and display math, characters outside the BMP, a combining mark, a family emoji and a phrase repeated four times, rendered with `embed-resources: true` and `html-math-method: mathml`. | Quarto 1.8.27 |
 | `reanchor` | Two versions of one Quarto document: version 2 inserts a sentence, changes a word after a quote, re-wraps a quote, deletes one, and rewrites the opening of a repeated phrase. Annotations made on version 1 must land as stated on version 2. | Quarto 1.8.27, minimal |
+| `tex` | A Quarto document with inline and display math, an accent and a function name, left as Quarto writes it for MathJax, its default: TeX in Pandoc's `<span class="math">`, which is what a reader sees with the page's scripts off. | Quarto 1.8.27, minimal |
+| `katex` | The same document typeset by KaTeX: each formula as hidden MathML, with its TeX, and as HTML for the eye. | Quarto 1.8.27, KaTeX 0.19.1, DOM saved from Chrome 159 |
+| `mathjax3` | Typeset by MathJax 3: hidden assistive MathML, glyphs drawn by CSS with no text, no TeX in the page. | Quarto 1.8.27, MathJax 3.2.2, DOM saved from Chrome 159 |
+| `mathjax4` | Typeset by MathJax 4: glyphs written as text in the order they are laid out, no MathML, TeX in `data-latex`. | Quarto 1.8.27, MathJax 4.1.3, DOM saved from Chrome 159 |
 
 `expected.json` states what the document means, read from its source: what
 each selection quotes once widened, the heading it falls under, its Markdown
@@ -32,8 +36,16 @@ Two kinds, by `kind`:
   quote says where it lands `after`: its `text`, the `method` that finds it,
   which `occurrence` it is, or why it is `unanchored`.
 
-Rendering again: `just render` in `quarto/` and `reanchor/` writes new files
-named by the installed Quarto's version, beside the old ones.
+Rendering again: `just render` in `quarto/`, `reanchor/` and `tex/` writes
+new files named by the installed Quarto's version, beside the old ones. In
+`katex/`, `mathjax3/` and `mathjax4/` it also lets the library typeset the
+rendering in headless Chrome, and saves the DOM it leaves: what a reader
+sees with the page's scripts on, and what a page saved after they ran holds.
+Those files are named by the versions of Quarto, of the library (pinned by
+its URL in `source.qmd`) and of Chrome; `CHROME` names another browser
+command, such as a flatpak's. Typesetting fetches the library from
+jsDelivr. Reading the renderings needs no network, though a browser that
+has it fetches KaTeX's stylesheet and MathJax's fonts for them.
 
 ### Not yet
 

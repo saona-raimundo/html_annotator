@@ -102,6 +102,38 @@ with `--headless --dump-dom`; CI runs them headless in Firefox and Chrome.
   it, since scripts are off, but the projection excludes it as the
   specification says. With scripts on it is one raw Text node no tool counts,
   and excluding it keeps offsets the same either way.
+- **KaTeX and MathJax are read from the MathML they hide.** Both write a
+  formula twice. KaTeX writes MathML with its TeX for screen readers,
+  clipped out of sight, and HTML for the eye. MathJax 3 writes assistive
+  MathML, hidden likewise, and glyphs that CSS draws, with no text at all.
+  The projection reads the MathML, as for native MathML, so that a quote
+  holds a formula once, in the same characters whichever library drew it.
+  Three things then go by what shows:
+  - A selection boundary in what shows maps to the formula's edge. The
+    hidden MathML lies before KaTeX's HTML and after MathJax's glyphs, so
+    the plain mapping would drop the formula from a selection that starts
+    or ends inside it.
+  - Hit-testing asks which formula holds the element under the point.
+  - Rects and the highlight use the boxes that show it (`Formula::boxes`
+    and `STYLE`, with the same selectors).
+
+  MathJax 4 carries no MathML, and its glyphs are text now: they are read
+  in the order it lays them out, an accent before its base. Its TeX is in
+  `data-latex`. MathJax 3 writes no TeX into the page and keeps it in
+  `MathJax.startup.document.math`, documented API, which the DOM layer
+  reads while the page's scripts run. So the Markdown export writes TeX
+  whichever library drew the formula, except for a page saved after
+  MathJax 3 ran.
+- **TeX that no script typeset is a formula too.** Quarto leaves TeX in
+  Pandoc's `<span class="math">` for MathJax or KaTeX to typeset in the
+  browser. With the page's scripts off, as by default, the reader sees the
+  TeX. It is projected as it is, delimiters and all, and is atomic; the
+  export writes it without the delimiters.
+- **What a formula reads as depends on whether the page's scripts ran.**
+  The same Quarto document reads `\(O(1/n)\)` with them off and `O(1/n)`
+  once MathJax typeset it. An annotation made one way finds its quote the
+  other way only where fuzzy matching bridges the difference, which a
+  short quote's TeX delimiters are too much for.
 - **No `<mark>` fallback for browsers without the Highlight API.** The
   specification lists one, but every target browser has the API, and
   wrapping ranges in elements would split the Text nodes the projection is

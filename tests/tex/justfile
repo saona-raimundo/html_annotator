@@ -1,0 +1,16 @@
+# List available commands by default
+default:
+    @just --list --list-prefix "··· "
+
+# Render source.qmd with the installed Quarto into producers/, named by its version
+#
+# Quarto leaves the TeX for MathJax to typeset in the browser. This family is
+# the file as it is, which is what a reader sees with the page's scripts off:
+# the TeX itself.
+render:
+    #!/usr/bin/env sh
+    set -eu
+    version="$(quarto --version)"
+    quarto render source.qmd --to html
+    mkdir -p producers
+    mv source.html "producers/quarto-${version}.html"
