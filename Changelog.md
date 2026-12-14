@@ -99,6 +99,11 @@ Also, we try to adhere to the [Conventional Commits specification](https://www.c
     interface marks such annotations *found approximately* and keeps
     anchorings between placings, so the search runs once per document. The
     `reanchor` fixture gained a typo fixed inside a quote.
+  - *HTML with annotations*: the document written back with one
+    `<script type="application/ld+json" id="html-annotator">` holding the
+    collection (core: `embed`). Opening such a file takes the block out
+    before hashing and showing it, so the document is byte for byte what was
+    annotated, and merges what it carried with what this browser kept.
 - The phase 0 spike in `app/`, with its findings in `app/README.md`. The
   interface replaced it in phase 3.
 - The first fixture family, `tests/quarto`, from phase 0.

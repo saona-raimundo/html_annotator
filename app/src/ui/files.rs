@@ -7,7 +7,9 @@
 //! of the document's bytes; it never replaces an explicit export, which is
 //! what a reader keeps and sends.
 
-use html_annotator::{Annotation, Merged, collection, export, import, markdown, merge, place};
+use html_annotator::{
+    Annotation, Merged, collection, embed, export, import, markdown, merge, place,
+};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use wasm_bindgen::{JsCast, JsValue};
@@ -178,8 +180,8 @@ impl Ui {
         self.notice.set(Some(notice));
     }
 
-    /// Bring back what this browser kept for the document with `hash`, once
-    /// per document opened.
+    /// Bring back what this browser kept for the document with `hash`, and
+    /// what the file itself carried, once per document opened.
     pub(super) fn restore(&self, hash: &str) {
         if self.restored.get_untracked().as_deref() == Some(hash) {
             return;
@@ -192,7 +194,34 @@ impl Ui {
                 merge(annotations, kept.annotations);
             });
         }
+        let carried = self.opened.with_untracked(|opened| {
+            opened
+                .as_ref()
+                .and_then(|o| o.carried.clone().map(|json| (o.name.clone(), json)))
+        });
+        if let Some((name, json)) = carried {
+            self.import_text(&name, &json);
+        }
         self.restored.set(Some(hash.to_string()));
+    }
+
+    /// The document as it was opened, with every annotation embedded: still
+    /// one HTML file to send, and pure W3C data inside it.
+    pub fn download_html(&self) {
+        let Some(json) = self.jsonld() else {
+            return;
+        };
+        let Some(bytes) = self
+            .opened
+            .with_untracked(|opened| opened.as_ref().map(|o| o.bytes.clone()))
+        else {
+            return;
+        };
+        download_bytes(
+            &self.file_name("annotated.html"),
+            "text/html;charset=utf-8",
+            &embed::embed(&bytes, &json),
+        );
     }
 
     /// Keep `annotations` for the document with `hash`, or forget it when
@@ -244,13 +273,23 @@ fn imported_notice(name: &str, found: usize, merged: Merged) -> String {
 
 /// Hand `text` to the browser as a file, without a round trip to a server.
 fn download(file_name: &str, mime: &str, text: &str) {
+    hand_over(file_name, mime, &JsValue::from_str(text));
+}
+
+/// Hand `bytes` to the browser as a file, exactly as they are.
+fn download_bytes(file_name: &str, mime: &str, bytes: &[u8]) {
+    hand_over(file_name, mime, &js_sys::Uint8Array::from(bytes));
+}
+
+fn hand_over(file_name: &str, mime: &str, contents: &JsValue) {
     let Some(document) = web_sys::window().and_then(|window| window.document()) else {
         return;
     };
-    let parts = js_sys::Array::of1(&JsValue::from_str(text));
+    let parts = js_sys::Array::of1(contents);
     let options = web_sys::BlobPropertyBag::new();
     options.set_type(mime);
-    let Ok(blob) = web_sys::Blob::new_with_str_sequence_and_options(&parts, &options) else {
+    let Ok(blob) = web_sys::Blob::new_with_buffer_source_sequence_and_options(&parts, &options)
+    else {
         return;
     };
     let Ok(url) = web_sys::Url::create_object_url_with_blob(&blob) else {

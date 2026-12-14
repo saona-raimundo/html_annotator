@@ -702,3 +702,42 @@ async fn an_annotation_whose_text_changed_is_found_approximately() {
         "Let the alphabet be finite."
     );
 }
+
+#[wasm_bindgen_test]
+async fn a_document_saved_with_its_annotations_brings_them_back() {
+    capture_downloads();
+    let saved = {
+        let app = mount();
+        let (window, document) = app.open("toy.html", DOCUMENT).await;
+        comment_on(
+            &app,
+            &window,
+            &document,
+            "alphabet",
+            "finite",
+            "Carried inside",
+        )
+        .await;
+        app.press(".export", "HTML with annotations (.html)");
+        let (name, html) = last_download().expect("a download");
+        assert_eq!(name, "toy.annotated.html");
+        html
+    };
+    assert!(saved.contains("<script type=\"application/ld+json\" id=\"html-annotator\">"));
+
+    // A fresh app with nothing kept: the file alone brings them back.
+    let app = mount();
+    let (_, document) = app.open("toy.annotated.html", &saved).await;
+    until("the carried entry", || app.count(".sidebar .entry") == 1).await;
+    assert_eq!(app.text(".sidebar .entry .comment"), "Carried inside");
+    // The same document as before: its hash did not change, so nothing is
+    // flagged as made on another version.
+    assert!(!app.text(".sidebar .entry .meta").contains("other version"));
+    // And the block is not part of what the frame shows.
+    assert!(
+        document
+            .query_selector("script#html-annotator")
+            .unwrap()
+            .is_none()
+    );
+}

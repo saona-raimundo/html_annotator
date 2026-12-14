@@ -19,6 +19,8 @@ page.
 - **Import** a `.jsonld` file, a collaborator's say: its annotations are
   merged with yours by id, anchored again, and what could not be read is
   reported (F7).
+- **Save the HTML with its annotations** inside, as JSON-LD: one file to
+  send. Opening it brings them back.
 - **Kept in this browser**: each document's annotations are remembered by
   the hash of the file, and come back when the same file is opened again.
   It can be turned off, or forgotten for one document, in the settings.

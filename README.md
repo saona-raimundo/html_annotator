@@ -48,6 +48,10 @@ The design is in [Specification and plan.md](Specification%20and%20plan.md).
   - *Fuzzy anchoring*: a quote whose text changed a little (a typo fixed, a
     number corrected) is found approximately, at most one edit in ten, and
     only where nothing else is as close; the sidebar says so.
+  - *Annotations inside the HTML*: the document saved with its annotations
+    in a `<script type="application/ld+json">`, still pure W3C data; opening
+    it takes them out again and leaves the document byte for byte as it
+    was, hash and all.
 
 ## Layout
 

@@ -21,6 +21,7 @@
 //! * [`collection`]: export as an `AnnotationCollection`, and import of what
 //!   other tools write.
 //! * [`markdown`]: the human-readable export, formulas as TeX.
+//! * [`embed`]: annotations carried inside the HTML file they annotate.
 //! * [`merge()`]: layering annotations onto others by `id`.
 //! * [`ni`]: `ni:///sha-256;…` IRIs for documents with no URL of their own.
 //!
@@ -52,6 +53,8 @@ pub mod place;
 pub use place::{Identity, Placed, anchor_annotation, place, place_with};
 
 pub mod markdown;
+
+pub mod embed;
 
 pub mod collection;
 pub use collection::{AnnotationCollection, AnnotationPage, ImportError, Imported, export, import};

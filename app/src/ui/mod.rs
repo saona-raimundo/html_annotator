@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use html_annotator::{
     Anchoring, Annotation, Identity, Math, Outline, Placed, Projection, Span, Unanchored,
-    anchor_annotation, ni, place_with, select, timestamp,
+    anchor_annotation, embed, ni, place_with, select, timestamp,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -44,12 +44,18 @@ pub fn start() {
 #[derive(Clone)]
 struct Opened {
     name: String,
+    /// The document's bytes, without any annotations it carried: what was
+    /// annotated, and what *Save with annotations* writes them into.
+    bytes: Arc<[u8]>,
     /// What the frame shows, decoded as UTF-8.
     html: Arc<str>,
     /// `ni:` hash of the bytes.
     hash: String,
     /// The file's last modification, as an `xsd:dateTime`.
     modified: Option<String>,
+    /// The JSON of the annotations the file carried, merged in once the
+    /// frame is read.
+    carried: Option<String>,
 }
 
 /// What the DOM layer read from the frame once it loaded.
@@ -308,6 +314,9 @@ impl Ui {
     // ------------------------------------------------------------ documents
 
     /// Show `bytes` in the frame, forgetting the document shown before.
+    /// A file saved with its annotations is taken apart first: the block
+    /// goes, and the hash is that of the document as it was annotated, so the
+    /// annotations it carried still name it.
     pub fn open(&self, name: String, bytes: Vec<u8>, modified: Option<String>) {
         self.notice.set(None);
         self.overlay.set(Overlay::None);
@@ -315,11 +324,17 @@ impl Ui {
         self.reading.set(None);
         self.restored.set(None);
         self.annotations.set(Vec::new());
+        let (bytes, carried) = match embed::extract(&bytes) {
+            Some((original, json)) => (original, Some(json)),
+            None => (bytes, None),
+        };
         self.opened.set(Some(Opened {
             name,
             hash: ni::sha256(&bytes),
             html: Arc::from(String::from_utf8_lossy(&bytes).into_owned()),
+            bytes: Arc::from(bytes),
             modified,
+            carried,
         }));
     }
 
@@ -719,6 +734,10 @@ pub fn App() -> impl IntoView {
                         close_menu(&ev);
                         ui.copy_markdown();
                     }>"Copy Markdown"</button>
+                    <button on:click=move |ev| {
+                        close_menu(&ev);
+                        ui.download_html();
+                    }>"HTML with annotations (.html)"</button>
                 </div>
             </details>
             <span class="document">
