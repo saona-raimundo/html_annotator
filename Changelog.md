@@ -122,6 +122,12 @@ Also, we try to adhere to the [Conventional Commits specification](https://www.c
     `<span class="math">` as Quarto leaves it, is a formula too, exported
     without its delimiters. Four fixture families: `tex`, `katex`,
     `mathjax3` and `mathjax4`.
+  - *Open folder…*: a document with its files beside it, such as a Quarto
+    report rendered without `embed-resources`. The frame gets a copy whose
+    references to files of the folder, and its stylesheets' `url()` and
+    `@import`, are `blob:` URLs of those files (core: `folder`); what was
+    read from disk stays what is hashed, annotated and saved. A folder with
+    several documents at its top asks which to open.
 - The phase 0 spike in `app/`, with its findings in `app/README.md`. The
   interface replaced it in phase 3.
 - The first fixture family, `tests/quarto`, from phase 0.

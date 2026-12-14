@@ -22,6 +22,8 @@
 //!   other tools write.
 //! * [`markdown`]: the human-readable export, formulas as TeX.
 //! * [`embed`]: annotations carried inside the HTML file they annotate.
+//! * [`folder`]: the references of a document and its stylesheets, resolved
+//!   to the files of the folder it came in.
 //! * [`merge()`]: layering annotations onto others by `id`.
 //! * [`ni`]: `ni:///sha-256;…` IRIs for documents with no URL of their own.
 //!
@@ -55,6 +57,8 @@ pub use place::{Identity, Placed, anchor_annotation, place, place_with};
 pub mod markdown;
 
 pub mod embed;
+
+pub mod folder;
 
 pub mod collection;
 pub use collection::{AnnotationCollection, AnnotationPage, ImportError, Imported, export, import};

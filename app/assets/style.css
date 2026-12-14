@@ -245,6 +245,25 @@ main {
 	color: var(--muted);
 }
 
+/* Over the frame, which keeps the document open until another is chosen. */
+.chooser {
+	position: absolute;
+	inset: 0;
+	z-index: 5;
+	overflow: auto;
+	padding: 2rem;
+	background: var(--surface);
+}
+
+.chooser ul {
+	list-style: none;
+	padding: 0;
+}
+
+.chooser li {
+	margin: 0.3rem 0;
+}
+
 .overlay {
 	position: absolute;
 	z-index: 10;

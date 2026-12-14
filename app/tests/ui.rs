@@ -816,3 +816,146 @@ async fn a_document_saved_with_its_annotations_brings_them_back() {
             .is_none()
     );
 }
+
+// ----------------------------------------------------- phase 6: folders
+
+/// Files as `<input webkitdirectory>` gives them, each knowing its path in
+/// the folder, the folder's own name first. A constructed File has no path,
+/// so one is defined on it, as the getter would give it.
+fn pick_folder(app: &Mounted<impl Sized>, folder: &str, files: &[(&str, &str, &str)]) {
+    let transfer = web_sys::DataTransfer::new().unwrap();
+    for (path, kind, content) in files {
+        let bytes = js_sys::Uint8Array::from(content.as_bytes());
+        let options = web_sys::FilePropertyBag::new();
+        options.set_type(kind);
+        let name = path.rsplit('/').next().unwrap();
+        let file = web_sys::File::new_with_u8_array_sequence_and_options(
+            &js_sys::Array::of1(&bytes),
+            name,
+            &options,
+        )
+        .unwrap();
+        let descriptor = js_sys::Object::new();
+        let path = JsValue::from_str(&format!("{folder}/{path}"));
+        js_sys::Reflect::set(&descriptor, &JsValue::from_str("value"), &path).unwrap();
+        js_sys::Object::define_property(
+            &file,
+            &JsValue::from_str("webkitRelativePath"),
+            &descriptor,
+        );
+        transfer.items().add_with_file(&file).unwrap();
+    }
+    let input: web_sys::HtmlInputElement = app.find("input[name=folder]").unchecked_into();
+    input.set_files(transfer.files().as_ref());
+    input.dispatch_event(&event("change")).unwrap();
+}
+
+fn computed(window: &Window, element: &Element, property: &str) -> String {
+    window
+        .get_computed_style(element)
+        .unwrap()
+        .unwrap()
+        .get_property_value(property)
+        .unwrap()
+}
+
+/// A Quarto report as it is rendered without `embed-resources`.
+const REPORT: &str = "<!doctype html><html><head><meta charset=utf-8><title>Report</title>\
+    <link rel=stylesheet href=\"report_files/style.css\"></head>\
+    <body><p>Text of the report.</p><img src=\"./report_files/figure.svg\" alt=\"\"></body></html>";
+const SQUARE: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"30\"></svg>";
+
+#[wasm_bindgen_test]
+async fn a_folder_opens_its_document_with_the_files_beside_it() {
+    capture_downloads();
+    let app = mount();
+    pick_folder(
+        &app,
+        "report",
+        &[
+            ("report.html", "text/html", REPORT),
+            (
+                "report_files/style.css",
+                "text/css",
+                "p { color: rgb(1, 2, 3); background-image: url(\"dot.svg\") }",
+            ),
+            ("report_files/figure.svg", "image/svg+xml", SQUARE),
+            ("report_files/dot.svg", "image/svg+xml", SQUARE),
+            // A library's page, further down: not a document to choose.
+            (
+                "report_files/libs/widget.html",
+                "text/html",
+                "<p>widget</p>",
+            ),
+        ],
+    );
+    until("the frame", || app.frame().is_some()).await;
+    let (window, document) = app.frame().unwrap();
+    assert!(!app.has(".chooser"));
+    assert_eq!(app.text(".bar .document"), "report.html");
+
+    // Its stylesheet applies, with the stylesheet's own reference rewritten.
+    let paragraph = document.query_selector("p").unwrap().unwrap();
+    until("the stylesheet", || {
+        computed(&window, &paragraph, "color") == "rgb(1, 2, 3)"
+    })
+    .await;
+    assert!(computed(&window, &paragraph, "background-image").contains("blob:"));
+    // Its figure loads.
+    let figure = document.query_selector("img").unwrap().unwrap();
+    let width = || {
+        js_sys::Reflect::get(&figure, &JsValue::from_str("naturalWidth"))
+            .unwrap()
+            .as_f64()
+    };
+    until("the figure", || width() == Some(40.0)).await;
+
+    // It is annotated as itself: what is saved is what was read, with no
+    // trace of the URLs the frame was given.
+    select_text(&window, &document, "Text", "report");
+    until("the menu", || app.has(".overlay.menu")).await;
+    app.press(".overlay.menu", "Highlight");
+    until("the entry", || app.count(".sidebar .entry") == 1).await;
+    app.press(".export", "HTML with annotations (.html)");
+    let (_, saved) = last_download().expect("a download");
+    let block = saved.find("<script type=\"application/ld+json\"").unwrap();
+    assert_eq!(saved[..block], REPORT[..REPORT.find("</body>").unwrap()]);
+    assert!(!saved.contains("blob:"));
+}
+
+#[wasm_bindgen_test]
+async fn a_folder_of_several_documents_asks_which() {
+    let app = mount();
+    pick_folder(
+        &app,
+        "site",
+        &[
+            (
+                "index.html",
+                "text/html",
+                "<!doctype html><p>Home page.</p>",
+            ),
+            ("about.html", "text/html", "<!doctype html><p>About us.</p>"),
+            (
+                "posts/one.html",
+                "text/html",
+                "<!doctype html><p>A post.</p>",
+            ),
+        ],
+    );
+    until("the choice", || app.has(".chooser")).await;
+    let offered = app.root.query_selector_all(".chooser li button").unwrap();
+    let offered: Vec<String> = (0..offered.length())
+        .filter_map(|i| offered.get(i)?.text_content())
+        .collect();
+    assert_eq!(offered, ["about.html", "index.html"]);
+
+    app.press(".chooser", "index.html");
+    until("the frame", || app.frame().is_some()).await;
+    let (_, document) = app.frame().unwrap();
+    assert_eq!(
+        document.body().unwrap().text_content().unwrap(),
+        "Home page."
+    );
+    assert!(!app.has(".chooser"));
+}

@@ -42,6 +42,8 @@ features = [
     "Crypto",
     "DataTransfer",
     "Document",
+    "DocumentType",
+    "DomParser",
     "DomRect",
     "DomRectList",
     "DomRectReadOnly",
@@ -71,6 +73,7 @@ features = [
     "ScrollLogicalPosition",
     "Selection",
     "Storage",
+    "SupportedType",
     "Text",
     "Url",
     "Window",
@@ -83,16 +86,16 @@ features = [
 # wasm-bindgen in Cargo.lock.
 wasm-bindgen-test = "0.3"
 serde = { version = "1", features = ["derive"] }
-# DOMParser parses with scripting disabled, as the sandboxed frame does, and
-# gives a document without the cost of a frame where no layout is needed.
+# What only the tests do to a page: read computed styles, hand the app files,
+# fake events. DOMParser, which the tests use for a document without the cost
+# of a frame, the app itself needs, for a folder's documents.
 web-sys = { version = "0.3", features = [
     "CssStyleDeclaration",
     "DataTransferItem",
     "DataTransferItemList",
-    "DomParser",
     "EventInit",
+    "FilePropertyBag",
     "MouseEventInit",
-    "SupportedType",
 ] }
 
 # Size matters more than compile time for something served over the wire.

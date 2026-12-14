@@ -59,6 +59,9 @@ The design is in [Specification and plan.md](Specification%20and%20plan.md).
     with the page's scripts on or saved after they ran, are atomic,
     highlighted and exported as TeX, as MathML formulas are; so is the TeX
     Quarto leaves for MathJax, which a reader sees with scripts off.
+  - *Open folder*: a report whose figures, styles and fonts lie beside it,
+    as Quarto leaves them without `embed-resources`, opens whole, and is
+    annotated as the same document it is when opened alone.
 
 ## Layout
 
@@ -75,6 +78,8 @@ The design is in [Specification and plan.md](Specification%20and%20plan.md).
   - `collection.rs`, `merge.rs`, `ni.rs`, `time.rs`: export and import,
     merging by `id`, `ni:///sha-256;` IRIs, timestamps.
   - `markdown.rs`: the human-readable export.
+  - `embed.rs` and `folder.rs`: annotations carried inside the HTML, and a
+    document's references resolved to the files of its folder.
 - `app/`: the web app (Leptos and trunk), a crate and workspace of its own.
   `src/dom.rs` is the DOM layer and `src/ui/` the interface, tested in real
   browsers by `tests/dom.rs` and `tests/ui.rs`.

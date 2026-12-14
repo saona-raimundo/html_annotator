@@ -182,6 +182,17 @@ the app's floor rather than the core's.
   annotation again whenever one changes, and an annotation that cannot be
   found costs an approximate search over the whole document; its anchoring
   is kept until the document or its target changes.
+- **A folder's document is shown as a copy, and annotated as itself.**
+  A frame cannot reach the files beside a document on disk, so the copy it
+  shows names them by `blob:` URLs. Every element attribute that loads a
+  file is rewritten, `srcset` included, as are `url()` and `@import` in
+  `<style>`, in `style` attributes, and in the stylesheets themselves,
+  recursively. A canonical `<link>` is left alone, since it names the
+  document. The copy is made by DOMParser and serialized again with its
+  doctype as it was, so its Text nodes, and its projection, are the
+  original's. What was read from disk stays what is hashed, kept and saved.
+  What the copy cannot give: a script's own requests for files at run time,
+  such as module imports, and links to the folder's other documents.
 - **Turning page scripts on reloads the document.** A sandbox only applies
   from the frame's next navigation, and Leptos updates the frame in place, so
   the change sets the sandbox and then the frame's `srcdoc` again.

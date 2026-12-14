@@ -7,11 +7,13 @@
 //! document except through [`crate::dom`].
 
 mod files;
+mod folder;
 mod overlays;
 mod settings;
 mod sidebar;
 
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -60,6 +62,9 @@ struct Opened {
     /// The JSON of the annotations the file carried, merged in once the
     /// frame is read.
     carried: Option<String>,
+    /// The `blob:` URLs `html` refers to, when it came in a folder: held
+    /// for as long as the document is open.
+    _resources: Option<Arc<folder::Resources>>,
 }
 
 /// What the DOM layer read from the frame once it loaded.
@@ -204,6 +209,10 @@ pub struct Ui {
     /// so that they are brought back once and only then kept again.
     restored: RwSignal<Option<String>>,
     frame: StoredValue<Option<Frame>, LocalStorage>,
+    /// The folder opened last, whose documents and files are at hand.
+    folder: StoredValue<Option<Rc<folder::Folder>>, LocalStorage>,
+    /// Its documents, when it holds several and the reader is to choose.
+    choices: RwSignal<Vec<String>>,
 }
 
 impl Ui {
@@ -266,6 +275,8 @@ impl Ui {
             notice: RwSignal::new(None),
             restored: RwSignal::new(None),
             frame: StoredValue::new_local(None),
+            folder: StoredValue::new_local(None),
+            choices: RwSignal::new(Vec::new()),
         }
     }
 
@@ -328,6 +339,14 @@ impl Ui {
     /// goes, and the hash is that of the document as it was annotated, so the
     /// annotations it carried still name it.
     pub fn open(&self, name: String, bytes: Vec<u8>, modified: Option<String>) {
+        self.folder.set_value(None);
+        self.choices.set(Vec::new());
+        self.show(name, bytes, modified, None);
+    }
+
+    /// Show the document `bytes`, the one at `path` of the folder opened
+    /// last when it came in one.
+    fn show(&self, name: String, bytes: Vec<u8>, modified: Option<String>, path: Option<String>) {
         self.notice.set(None);
         self.overlay.set(Overlay::None);
         self.frame.set_value(None);
@@ -338,13 +357,23 @@ impl Ui {
             Some((original, json)) => (original, Some(json)),
             None => (bytes, None),
         };
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        let shown = path.and_then(|path| {
+            self.folder
+                .with_value(|folder| folder.as_ref()?.show(&path, &text))
+        });
+        let (html, resources) = match shown {
+            Some((html, resources)) => (html, Some(Arc::new(resources))),
+            None => (text, None),
+        };
         self.opened.set(Some(Opened {
             name,
             hash: ni::sha256(&bytes),
-            html: Arc::from(String::from_utf8_lossy(&bytes).into_owned()),
+            html: Arc::from(html),
             bytes: Arc::from(bytes),
             modified,
             carried,
+            _resources: resources,
         }));
     }
 
@@ -787,6 +816,18 @@ pub fn App() -> impl IntoView {
         // Picking the same file again must still be a change.
         input.set_value("");
     };
+    let folder_input = move |ev: leptos::ev::Event| {
+        let input: web_sys::HtmlInputElement = event_target(&ev);
+        // Taken before the input is cleared, which may empty its list.
+        let files: Vec<web_sys::File> = input
+            .files()
+            .map(|list| (0..list.length()).filter_map(|i| list.get(i)).collect())
+            .unwrap_or_default();
+        if !files.is_empty() {
+            ui.open_folder(files);
+        }
+        input.set_value("");
+    };
     let import_input = move |ev: leptos::ev::Event| {
         let input: web_sys::HtmlInputElement = event_target(&ev);
         if let Some(file) = input.files().and_then(|files| files.get(0)) {
@@ -805,6 +846,17 @@ pub fn App() -> impl IntoView {
                     class="hidden"
                     accept=".html,.htm,text/html"
                     on:change=open_input
+                />
+            </label>
+            <label class="button">
+                "Open folder…"
+                <input
+                    type="file"
+                    name="folder"
+                    class="hidden"
+                    multiple
+                    prop:webkitdirectory=true
+                    on:change=folder_input
                 />
             </label>
             <button on:click=move |_| ui.open_sample()>"Sample"</button>
@@ -893,6 +945,7 @@ pub fn App() -> impl IntoView {
                             .into_any()
                     }
                 }}
+                {move || (!ui.choices.with(Vec::is_empty)).then(|| view! { <folder::Chooser /> })}
                 <overlays::Overlays />
             </div>
             <sidebar::Sidebar />
@@ -909,6 +962,13 @@ fn Welcome() -> impl IntoView {
             <p>
                 "Drop an HTML file here, or open one: a Quarto report a collaborator sent, a saved web page. "
                 "Select text to comment on it; click a highlight to read, edit or delete."
+            </p>
+            <p>
+                "A report whose figures and styles lie in a folder beside it, "
+                <code>"report_files/"</code>
+                " for one, opens whole with "
+                <em>"Open folder…"</em>
+                "."
             </p>
             <p>
                 "The document is shown with its scripts off, and nothing leaves this page: "
