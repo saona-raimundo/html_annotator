@@ -1,0 +1,33 @@
+[package]
+name = "html_annotator"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.86" # update by running > cargo-msrv find
+authors = ["Raimundo Saona <raimundo.saona@gmail.com>"]
+license = "MIT OR Unlicense OR CC0-1.0 OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/saona-raimundo/html_annotator"
+description = "W3C Web Annotations on HTML text: the data model, quote and position selectors, and anchoring"
+keywords = ["annotation", "w3c", "highlights", "selectors", "review"]
+categories = ["text-processing", "web-programming"]
+# The web app is a separate crate that depends on this one by path, for the
+# same reason pdf_annotation_extractor keeps its playground apart: shipping it
+# would put leptos and a stylesheet in the .crate tarball, and folding it into
+# this workspace would make the MSRV job and the root Cargo.lock answer for
+# the app's dependencies rather than the core's.
+exclude = ["app"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Selection boundaries and the cut points of prefix and suffix must not split
+# a grapheme cluster (the REC's SHOULD NOT). Segmentation rules are Unicode
+# data, not something to write by hand.
+unicode-segmentation = "1"
+# `target.source` for a local file is an RFC 6920 `ni:///sha-256;` IRI.
+sha2 = "0.10"
+# Timestamps are compared as instants, not strings: an imported
+# `2015-01-28T12:00:00.000Z` is the same time as our `2015-01-28T12:00:00Z`.
+# Default features off as in pdf_annotation_extractor: nothing here needs a
+# time zone database or the current time, which the caller supplies.
+jiff = { version = "0.2", default-features = false, features = ["std"] }

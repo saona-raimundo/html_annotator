@@ -1,0 +1,862 @@
+//! The W3C Web Annotation Data Model, as this tool reads and writes it.
+//!
+//! These types *are* the storage, import and export format; there is no
+//! internal model behind them that would need an adapter. They type the parts
+//! the tool works with (the textual comment, the specific resource with its
+//! quote and position selectors, the time state, the agents) and keep
+//! everything else as it arrived. A property the tool does not use lands in
+//! `extra`; a body, target, selector or state of a kind it does not use is
+//! kept whole as `Other`. An annotation made by another tool therefore
+//! survives import and export unchanged, which `tests/w3c.rs` checks against
+//! every example in the Recommendation.
+//!
+//! Field order is the order of the specification's example, because serde
+//! writes declared fields in declaration order and `extra` after them.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+/// The JSON-LD context every annotation document names.
+pub const CONTEXT: &str = "http://www.w3.org/ns/anno.jsonld";
+
+/// How this tool names itself as the `generator` of what it creates.
+pub const GENERATOR: &str = "HTML annotator";
+
+/// `motivation` of an annotation with a comment.
+pub const COMMENTING: &str = "commenting";
+
+/// `motivation` of a plain highlight, which has no body.
+pub const HIGHLIGHTING: &str = "highlighting";
+
+/// Declares a unit type that (de)serialises as exactly one `type` string.
+///
+/// The typed variants of [`Body`], [`Target`], [`Selector`] and [`State`] are
+/// told apart from `Other` by their `type`, and an untagged enum only moves on
+/// to the next variant when this one fails. So the marker has to *reject*
+/// every other string, which a plain `String` field would not.
+macro_rules! type_name {
+    ($(#[$meta:meta])* $marker:ident = $name:literal) => {
+        $(#[$meta])*
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+        pub struct $marker;
+
+        impl $marker {
+            pub const NAME: &'static str = $name;
+        }
+
+        impl Serialize for $marker {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.serialize_str($name)
+            }
+        }
+
+        impl<'de> Deserialize<'de> for $marker {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let found = String::deserialize(deserializer)?;
+                if found == $name {
+                    Ok($marker)
+                } else {
+                    Err(serde::de::Error::invalid_value(
+                        serde::de::Unexpected::Str(&found),
+                        &$name,
+                    ))
+                }
+            }
+        }
+    };
+}
+
+pub(crate) use type_name;
+
+type_name!(TextualBodyType = "TextualBody");
+type_name!(SpecificResourceType = "SpecificResource");
+type_name!(TextQuoteSelectorType = "TextQuoteSelector");
+type_name!(TextPositionSelectorType = "TextPositionSelector");
+type_name!(TimeStateType = "TimeState");
+
+/// A property the Recommendation lets carry one value or several.
+///
+/// Kept in the form it arrived in: `Many` with a single element is still
+/// written as an array, so a file from another tool round-trips in shape and
+/// not only in meaning.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum OneOrMany<T> {
+    // `Many` first. Untagged variants are tried in order, and every `T` here
+    // with an `Other(Value)` variant would otherwise swallow arrays as `One`.
+    Many(Vec<T>),
+    One(T),
+}
+
+impl<T> OneOrMany<T> {
+    pub fn iter(&self) -> std::slice::Iter<'_, T> {
+        match self {
+            OneOrMany::Many(items) => items.iter(),
+            OneOrMany::One(item) => std::slice::from_ref(item).iter(),
+        }
+    }
+
+    pub fn first(&self) -> Option<&T> {
+        self.iter().next()
+    }
+}
+
+impl<'a, T> IntoIterator for &'a OneOrMany<T> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+// ----------------------------------------------------------------- annotation
+
+/// One annotation.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Annotation {
+    /// Absent on the items of a page, which take the collection's.
+    #[serde(rename = "@context", default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<Value>,
+    pub id: String,
+    /// One or more types, `Annotation` among them. A `OneOrMany` rather than a
+    /// marker because an annotation may carry further types, and dropping
+    /// them would not be a round trip; [`Annotation::is_annotation`] checks.
+    #[serde(rename = "type")]
+    pub kind: OneOrMany<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motivation: Option<OneOrMany<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modified: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator: Option<OneOrMany<AgentRef>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generator: Option<OneOrMany<AgentRef>>,
+    /// The REC's shorthand for a plain-text body. Read, never written.
+    #[serde(rename = "bodyValue", default, skip_serializing_if = "Option::is_none")]
+    pub body_value: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<OneOrMany<Body>>,
+    pub target: OneOrMany<Target>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Annotation {
+    /// A new annotation by `creator` on `target`, made at `created`.
+    ///
+    /// A comment that is empty once trimmed makes a plain highlight: no body,
+    /// and the motivation `highlighting`. Otherwise the body is one
+    /// `TextualBody` in `text/plain`, and it repeats the annotation's creator
+    /// and creation time, because the REC says the Annotation and the Body
+    /// SHOULD each have exactly one of both.
+    ///
+    /// `id` and `created` come from the caller: generating a UUID or reading
+    /// the clock would tie this crate to a platform, and the browser has both.
+    pub fn new(
+        id: String,
+        created: String,
+        creator: Option<Agent>,
+        target: SpecificResource,
+        comment: &str,
+    ) -> Self {
+        let mut annotation = Annotation {
+            context: Some(Value::String(CONTEXT.to_string())),
+            id,
+            kind: OneOrMany::One("Annotation".to_string()),
+            motivation: None,
+            created: Some(created.clone()),
+            modified: None,
+            creator: creator.map(|agent| OneOrMany::One(AgentRef::Agent(agent))),
+            generator: Some(OneOrMany::One(AgentRef::Agent(Agent::software(GENERATOR)))),
+            body_value: None,
+            body: None,
+            target: OneOrMany::One(Target::Specific(target)),
+            extra: Map::new(),
+        };
+        annotation.write_comment(comment, created);
+        annotation
+    }
+
+    /// Replace the comment, recording the change at `now`.
+    ///
+    /// An empty comment turns a commented annotation into a highlight, and a
+    /// non-empty one turns a highlight into a commented annotation. The
+    /// motivation follows only when it is one this tool sets: a `tagging`
+    /// annotation made elsewhere keeps its motivation whatever happens to its
+    /// comment.
+    pub fn set_comment(&mut self, comment: &str, now: String) {
+        self.write_comment(comment, now.clone());
+        self.modified = Some(now);
+    }
+
+    fn write_comment(&mut self, comment: &str, now: String) {
+        let comment = comment.trim();
+
+        // The REC's shorthand stands in for the body, so an annotation that
+        // arrived with one is edited in place rather than given a second
+        // comment beside it.
+        if self.body_value.is_some() {
+            self.body_value = (!comment.is_empty()).then(|| comment.to_string());
+        } else {
+            self.write_comment_body(comment, now);
+        }
+
+        let ours = match &self.motivation {
+            None => true,
+            Some(OneOrMany::One(m)) => m == COMMENTING || m == HIGHLIGHTING,
+            Some(OneOrMany::Many(_)) => false,
+        };
+        if ours {
+            let motivation = if self.comment().is_some() {
+                COMMENTING
+            } else {
+                HIGHLIGHTING
+            };
+            self.motivation = Some(OneOrMany::One(motivation.to_string()));
+        }
+    }
+
+    fn write_comment_body(&mut self, comment: &str, now: String) {
+        let (mut bodies, was_many) = match self.body.take() {
+            Some(OneOrMany::Many(bodies)) => (bodies, true),
+            Some(OneOrMany::One(body)) => (vec![body], false),
+            None => (Vec::new(), false),
+        };
+
+        match (bodies.iter().position(Body::is_comment), comment.is_empty()) {
+            (Some(i), true) => {
+                bodies.remove(i);
+            }
+            (Some(i), false) => {
+                if let Body::Textual(body) = &mut bodies[i] {
+                    body.value = comment.to_string();
+                }
+            }
+            (None, true) => {}
+            (None, false) => {
+                // The body names the annotation's creator by IRI, as in the
+                // specification's example, rather than repeating the whole
+                // description.
+                let creator = self
+                    .creator
+                    .as_ref()
+                    .and_then(OneOrMany::first)
+                    .map(|agent| {
+                        OneOrMany::One(match agent {
+                            AgentRef::Agent(Agent { id: Some(id), .. }) => {
+                                AgentRef::Iri(id.clone())
+                            }
+                            other => other.clone(),
+                        })
+                    });
+                bodies.push(Body::Textual(TextualBody {
+                    creator,
+                    created: Some(now),
+                    ..TextualBody::plain(comment)
+                }));
+            }
+        }
+
+        // An array stays an array even with one body left, so editing a
+        // comment does not change the shape of someone else's file.
+        self.body = match (bodies.len(), was_many) {
+            (0, _) => None,
+            (1, false) => bodies.pop().map(OneOrMany::One),
+            _ => Some(OneOrMany::Many(bodies)),
+        };
+    }
+
+    /// Whether `Annotation` is among its types.
+    pub fn is_annotation(&self) -> bool {
+        self.kind.iter().any(|t| t == "Annotation")
+    }
+
+    /// The comment: the first textual body meant as one, or `bodyValue`.
+    pub fn comment(&self) -> Option<&str> {
+        self.body
+            .iter()
+            .flatten()
+            .find(|body| body.is_comment())
+            .and_then(|body| match body {
+                Body::Textual(body) => Some(body.value.as_str()),
+                Body::Other(_) => None,
+            })
+            .or(self.body_value.as_deref())
+    }
+
+    /// The first name of the first creator that has one.
+    pub fn creator_name(&self) -> Option<&str> {
+        self.creator.iter().flatten().find_map(AgentRef::name)
+    }
+
+    /// The targets this tool can anchor: specific resources.
+    pub fn specific_targets(&self) -> impl Iterator<Item = &SpecificResource> {
+        self.target.iter().filter_map(|target| match target {
+            Target::Specific(resource) => Some(resource),
+            Target::Other(_) => None,
+        })
+    }
+
+    /// When it last changed: `modified`, or else `created`.
+    pub fn last_change(&self) -> Option<&str> {
+        self.modified.as_deref().or(self.created.as_deref())
+    }
+}
+
+// ----------------------------------------------------------------------- body
+
+/// A body: the comment, or anything else an annotation may say.
+// The textual variant is some 250 bytes larger than `Other`, and clippy would
+// box it. An annotation has one or two bodies and a document a few hundred
+// annotations, so the space saved is noise, while a `Box` would show up in
+// every construction and every match on the type the app uses most.
+#[allow(clippy::large_enum_variant)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Body {
+    Textual(TextualBody),
+    /// An IRI, an external resource, a `Choice`, a `SpecificResource`… kept as
+    /// it arrived.
+    Other(Value),
+}
+
+impl Body {
+    /// A textual body with no purpose, or with `commenting` among its
+    /// purposes. A `tagging` body is a tag, not a comment.
+    fn is_comment(&self) -> bool {
+        match self {
+            Body::Textual(body) => match &body.purpose {
+                None => true,
+                Some(purposes) => purposes.iter().any(|p| p == COMMENTING),
+            },
+            Body::Other(_) => false,
+        }
+    }
+}
+
+/// An embedded textual body.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TextualBody {
+    #[serde(rename = "type")]
+    kind: TextualBodyType,
+    pub value: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<OneOrMany<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator: Option<OneOrMany<AgentRef>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modified: Option<String>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl TextualBody {
+    /// A `text/plain` comment.
+    pub fn plain(value: &str) -> Self {
+        TextualBody {
+            kind: TextualBodyType,
+            value: value.to_string(),
+            format: Some("text/plain".to_string()),
+            purpose: Some(OneOrMany::One(COMMENTING.to_string())),
+            creator: None,
+            created: None,
+            modified: None,
+            extra: Map::new(),
+        }
+    }
+}
+
+// --------------------------------------------------------------------- target
+
+/// A target: the part of a document an annotation is about.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Target {
+    Specific(SpecificResource),
+    /// A whole resource by IRI, an external resource, a `Composite`… kept as
+    /// it arrived.
+    Other(Value),
+}
+
+/// A part of a source document, picked out by selectors.
+///
+/// `type` is optional on the wire: most of the REC's examples leave it out
+/// and let `source` say what the object is. A `SpecificResource` made here
+/// always carries it, as the REC says it SHOULD.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SpecificResource {
+    #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
+    kind: Option<SpecificResourceType>,
+    /// The document's IRI, or an embedded description of it.
+    pub source: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<OneOrMany<State>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selector: Option<OneOrMany<Selector>>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl SpecificResource {
+    pub fn new(source: String, state: Option<State>, selectors: Vec<Selector>) -> Self {
+        SpecificResource {
+            kind: Some(SpecificResourceType),
+            source: Value::String(source),
+            state: state.map(OneOrMany::One),
+            selector: Some(OneOrMany::Many(selectors)),
+            extra: Map::new(),
+        }
+    }
+
+    /// The source's IRI: `source` itself, or the `id` of an embedded one.
+    pub fn source_iri(&self) -> Option<&str> {
+        match &self.source {
+            Value::String(iri) => Some(iri),
+            Value::Object(object) => object.get("id").and_then(Value::as_str),
+            _ => None,
+        }
+    }
+
+    pub fn selectors(&self) -> impl Iterator<Item = &Selector> {
+        self.selector.iter().flatten()
+    }
+
+    pub fn quote(&self) -> Option<&TextQuoteSelector> {
+        self.selectors().find_map(|selector| match selector {
+            Selector::TextQuote(quote) => Some(quote),
+            _ => None,
+        })
+    }
+
+    pub fn position(&self) -> Option<&TextPositionSelector> {
+        self.selectors().find_map(|selector| match selector {
+            Selector::TextPosition(position) => Some(position),
+            _ => None,
+        })
+    }
+
+    /// Every `sourceDate` of every `TimeState`.
+    pub fn source_dates(&self) -> impl Iterator<Item = &str> {
+        self.state
+            .iter()
+            .flatten()
+            .filter_map(|state| match state {
+                State::Time(time) => time.source_date.as_ref(),
+                State::Other(_) => None,
+            })
+            .flatten()
+            .map(String::as_str)
+    }
+}
+
+// ------------------------------------------------------------------ selectors
+
+/// A selector.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Selector {
+    TextQuote(TextQuoteSelector),
+    TextPosition(TextPositionSelector),
+    /// A CSS, XPath, Range, Fragment or any other selector, or a reference to
+    /// one, kept as it arrived.
+    Other(Value),
+}
+
+/// The quoted text with the text around it.
+///
+/// `prefix` and `suffix` are optional on the wire. The ones made here are
+/// always present, empty at the edges of the document.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TextQuoteSelector {
+    #[serde(rename = "type")]
+    kind: TextQuoteSelectorType,
+    pub exact: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suffix: Option<String>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl TextQuoteSelector {
+    pub fn new(exact: String, prefix: String, suffix: String) -> Self {
+        TextQuoteSelector {
+            kind: TextQuoteSelectorType,
+            exact,
+            prefix: Some(prefix),
+            suffix: Some(suffix),
+            extra: Map::new(),
+        }
+    }
+}
+
+/// Start and end, in code points of the text projection.
+///
+/// `u64` on the wire rather than `usize`, so a file reads the same on a
+/// 32-bit WebAssembly target as on the host.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TextPositionSelector {
+    #[serde(rename = "type")]
+    kind: TextPositionSelectorType,
+    pub start: u64,
+    pub end: u64,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl TextPositionSelector {
+    pub fn new(start: u64, end: u64) -> Self {
+        TextPositionSelector {
+            kind: TextPositionSelectorType,
+            start,
+            end,
+            extra: Map::new(),
+        }
+    }
+}
+
+// --------------------------------------------------------------------- states
+
+/// A state: which representation of the source the selectors apply to.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum State {
+    Time(TimeState),
+    /// An `HttpRequestState`, a reference to a state… kept as it arrived.
+    Other(Value),
+}
+
+/// The source as it was at a time.
+///
+/// `sourceDate` may be given more than once, each an alternative time at
+/// which the source can be interpreted; `sourceDateStart` and
+/// `sourceDateEnd` describe an interval instead and are kept in `extra`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TimeState {
+    #[serde(rename = "type")]
+    kind: TimeStateType,
+    #[serde(
+        rename = "sourceDate",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub source_date: Option<OneOrMany<String>>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl TimeState {
+    pub fn new(source_date: String) -> Self {
+        TimeState {
+            kind: TimeStateType,
+            source_date: Some(OneOrMany::One(source_date)),
+            extra: Map::new(),
+        }
+    }
+}
+
+// --------------------------------------------------------------------- agents
+
+/// A creator or generator: an IRI, or a description.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum AgentRef {
+    Iri(String),
+    Agent(Agent),
+    /// Anything else, such as a name given as a JSON-LD value object.
+    Other(Value),
+}
+
+impl AgentRef {
+    pub fn name(&self) -> Option<&str> {
+        match self {
+            AgentRef::Agent(agent) => agent.name.as_ref()?.first().map(String::as_str),
+            AgentRef::Iri(_) | AgentRef::Other(_) => None,
+        }
+    }
+}
+
+/// A person, organization or piece of software.
+///
+/// `nickname`, `email`, `email_sha1` and `homepage` live in `extra`: nothing
+/// here reads them, and they come back out exactly as they went in.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Agent {
+    /// The REC says an Agent SHOULD have an IRI: an ORCID, or a `urn:uuid`
+    /// minted once per browser profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<OneOrMany<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<OneOrMany<String>>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Agent {
+    /// A person with an IRI and a name.
+    pub fn person(id: String, name: String) -> Self {
+        Agent {
+            id: Some(id),
+            kind: Some(OneOrMany::One("Person".to_string())),
+            name: Some(OneOrMany::One(name)),
+            extra: Map::new(),
+        }
+    }
+
+    pub fn software(name: &str) -> Self {
+        Agent {
+            id: None,
+            kind: Some(OneOrMany::One("Software".to_string())),
+            name: Some(OneOrMany::One(name.to_string())),
+            extra: Map::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const ME: &str = "urn:uuid:0b6f3c1e-7a42-4f0e-9d4b-5c2e8a1f9e37";
+
+    fn target() -> SpecificResource {
+        SpecificResource::new(
+            "ni:///sha-256;f4OxZX_x_FO5LcGBSKHWXfwtSx-j1ncoSt3SABJtkGk".to_string(),
+            Some(State::Time(TimeState::new(
+                "2026-10-10T18:20:00Z".to_string(),
+            ))),
+            vec![
+                Selector::TextQuote(TextQuoteSelector::new(
+                    "the value converges at rate O(1/n)".to_string(),
+                    "Under assumption A2, ".to_string(),
+                    ". This follows from".to_string(),
+                )),
+                Selector::TextPosition(TextPositionSelector::new(18342, 18376)),
+            ],
+        )
+    }
+
+    fn mine(comment: &str) -> Annotation {
+        Annotation::new(
+            "urn:uuid:6f1c2e8a-3b0d-4c55-9e2a-1d7f0b9c4a21".to_string(),
+            "2026-10-11T14:02:11Z".to_string(),
+            Some(Agent::person(ME.to_string(), "Rai".to_string())),
+            target(),
+            comment,
+        )
+    }
+
+    #[test]
+    fn reproduces_the_specification_example() {
+        // Byte for byte, key order included: the example in *Data model* is
+        // the wire format, and a reordering or a renamed field fails here
+        // rather than in a collaborator's tool.
+        let mut annotation = mine("Is this bound tight?");
+        annotation.set_comment(
+            "Is this bound tight? The example in §3 suggests otherwise.",
+            "2026-10-11T14:05:40Z".to_string(),
+        );
+        assert_eq!(
+            serde_json::to_string(&annotation).unwrap(),
+            concat!(
+                r#"{"@context":"http://www.w3.org/ns/anno.jsonld","#,
+                r#""id":"urn:uuid:6f1c2e8a-3b0d-4c55-9e2a-1d7f0b9c4a21","type":"Annotation","#,
+                r#""motivation":"commenting","created":"2026-10-11T14:02:11Z","#,
+                r#""modified":"2026-10-11T14:05:40Z","#,
+                r#""creator":{"id":"urn:uuid:0b6f3c1e-7a42-4f0e-9d4b-5c2e8a1f9e37","type":"Person","name":"Rai"},"#,
+                r#""generator":{"type":"Software","name":"HTML annotator"},"#,
+                r#""body":{"type":"TextualBody","#,
+                r#""value":"Is this bound tight? The example in §3 suggests otherwise.","#,
+                r#""format":"text/plain","purpose":"commenting","#,
+                r#""creator":"urn:uuid:0b6f3c1e-7a42-4f0e-9d4b-5c2e8a1f9e37","#,
+                r#""created":"2026-10-11T14:02:11Z"},"#,
+                r#""target":{"type":"SpecificResource","#,
+                r#""source":"ni:///sha-256;f4OxZX_x_FO5LcGBSKHWXfwtSx-j1ncoSt3SABJtkGk","#,
+                r#""state":{"type":"TimeState","sourceDate":"2026-10-10T18:20:00Z"},"#,
+                r#""selector":[{"type":"TextQuoteSelector","#,
+                r#""exact":"the value converges at rate O(1/n)","#,
+                r#""prefix":"Under assumption A2, ","suffix":". This follows from"},"#,
+                r#"{"type":"TextPositionSelector","start":18342,"end":18376}]}}"#,
+            )
+        );
+    }
+
+    // ------------------------------------------------------------ comments
+
+    #[test]
+    fn an_empty_comment_makes_a_plain_highlight() {
+        for empty in ["", "  \n\t "] {
+            let annotation = mine(empty);
+            assert_eq!(
+                annotation.motivation,
+                Some(OneOrMany::One(HIGHLIGHTING.to_string()))
+            );
+            assert_eq!(annotation.body, None);
+            assert!(
+                serde_json::to_value(&annotation)
+                    .unwrap()
+                    .get("body")
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn comments_are_trimmed() {
+        assert_eq!(mine("\n  spaced out \n").comment(), Some("spaced out"));
+    }
+
+    #[test]
+    fn a_highlight_gains_and_loses_a_comment() {
+        let mut annotation = mine("");
+        annotation.set_comment("now commented", "2026-10-12T09:00:00Z".to_string());
+        assert_eq!(annotation.comment(), Some("now commented"));
+        assert_eq!(
+            annotation.motivation,
+            Some(OneOrMany::One(COMMENTING.to_string()))
+        );
+        assert_eq!(annotation.modified.as_deref(), Some("2026-10-12T09:00:00Z"));
+        // The new body repeats the creator by IRI, and its own creation time.
+        let Some(OneOrMany::One(Body::Textual(body))) = &annotation.body else {
+            panic!("expected one textual body, got {:?}", annotation.body);
+        };
+        assert_eq!(
+            body.creator,
+            Some(OneOrMany::One(AgentRef::Iri(ME.to_string())))
+        );
+        assert_eq!(body.created.as_deref(), Some("2026-10-12T09:00:00Z"));
+
+        annotation.set_comment("", "2026-10-13T09:00:00Z".to_string());
+        assert_eq!(annotation.comment(), None);
+        assert_eq!(annotation.body, None);
+        assert_eq!(
+            annotation.motivation,
+            Some(OneOrMany::One(HIGHLIGHTING.to_string()))
+        );
+    }
+
+    #[test]
+    fn an_anonymous_annotation_has_no_creator_anywhere() {
+        // An empty name omits `creator`, which the REC permits.
+        let annotation = Annotation::new(
+            "urn:uuid:x".to_string(),
+            "2026-10-11T14:02:11Z".to_string(),
+            None,
+            target(),
+            "comment",
+        );
+        let value = serde_json::to_value(&annotation).unwrap();
+        assert!(value.get("creator").is_none());
+        assert!(value["body"].get("creator").is_none());
+    }
+
+    #[test]
+    fn someone_else_s_motivation_is_left_alone() {
+        let mut annotation = mine("x");
+        annotation.motivation = Some(OneOrMany::One("questioning".to_string()));
+        annotation.set_comment("", "2026-10-12T09:00:00Z".to_string());
+        assert_eq!(
+            annotation.motivation,
+            Some(OneOrMany::One("questioning".to_string()))
+        );
+    }
+
+    #[test]
+    fn editing_keeps_other_bodies_and_the_array_shape() {
+        let mut annotation: Annotation = serde_json::from_value(json!({
+            "id": "urn:x",
+            "type": "Annotation",
+            "body": [
+                {"type": "TextualBody", "value": "love", "purpose": "tagging"},
+                {"type": "TextualBody", "value": "nice", "purpose": "commenting"}
+            ],
+            "target": "http://example.org/page1"
+        }))
+        .unwrap();
+        annotation.set_comment("", "2026-10-12T09:00:00Z".to_string());
+        let value = serde_json::to_value(&annotation).unwrap();
+        assert_eq!(
+            value["body"],
+            json!([{"type": "TextualBody", "value": "love", "purpose": "tagging"}])
+        );
+    }
+
+    #[test]
+    fn a_body_value_is_edited_in_place() {
+        let mut annotation: Annotation = serde_json::from_value(json!({
+            "id": "urn:x",
+            "type": "Annotation",
+            "bodyValue": "Comment text",
+            "target": "http://example.org/target1"
+        }))
+        .unwrap();
+        annotation.set_comment("Edited", "2026-10-12T09:00:00Z".to_string());
+        assert_eq!(annotation.comment(), Some("Edited"));
+        assert_eq!(annotation.body, None);
+        annotation.set_comment("", "2026-10-12T10:00:00Z".to_string());
+        assert_eq!(annotation.body_value, None);
+    }
+
+    // -------------------------------------------------------- shapes on wire
+
+    #[test]
+    fn an_array_of_bodies_is_not_swallowed_as_one_body() {
+        // `OneOrMany` tries `Many` first. The other way round, `Body::Other`
+        // would take the whole array as a single opaque body.
+        let bodies: OneOrMany<Body> = serde_json::from_value(json!([
+            "http://example.org/description1",
+            {"type": "TextualBody", "value": "tag1"}
+        ]))
+        .unwrap();
+        let OneOrMany::Many(bodies) = bodies else {
+            panic!("expected an array");
+        };
+        assert!(matches!(bodies[0], Body::Other(_)));
+        assert!(matches!(bodies[1], Body::Textual(_)));
+    }
+
+    #[test]
+    fn typed_variants_require_their_type_and_fields() {
+        let read = |v: Value| serde_json::from_value::<Selector>(v).unwrap();
+        assert!(matches!(
+            read(json!({"type": "TextPositionSelector", "start": 1, "end": 2})),
+            Selector::TextPosition(_)
+        ));
+        // The right fields under another type name are not a quote selector.
+        assert!(matches!(
+            read(json!({"type": "XPathSelector", "exact": "x"})),
+            Selector::Other(_)
+        ));
+        // Nor is the right type name with a field of the wrong kind.
+        assert!(matches!(
+            read(json!({"type": "TextQuoteSelector", "exact": 5})),
+            Selector::Other(_)
+        ));
+    }
+
+    #[test]
+    fn unknown_properties_ride_along() {
+        let value = json!({
+            "type": "TextQuoteSelector",
+            "exact": "x",
+            "refinedBy": {"type": "TextPositionSelector", "start": 0, "end": 1}
+        });
+        let selector: Selector = serde_json::from_value(value.clone()).unwrap();
+        let Selector::TextQuote(quote) = &selector else {
+            panic!("expected a quote selector");
+        };
+        assert!(quote.extra.contains_key("refinedBy"));
+        assert_eq!(serde_json::to_value(&selector).unwrap(), value);
+    }
+}
