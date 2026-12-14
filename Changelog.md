@@ -163,6 +163,12 @@ Also, we try to adhere to the [Conventional Commits specification](https://www.c
     and identifier), which had shared one menu with the settings. A menu
     closes on a press outside it, the document included, when the focus
     leaves it, and on Escape.
+  - The shades of overlapping annotations stand out more: yellow, amber,
+    orange and deep orange, each step a contrast of 1.3 or more, where the
+    first step was 1.17. What is in focus is rose rather than orange, which
+    had looked like several annotations. And a space inside a shaded
+    formula is shaded too: it was marked but drawn without height, which
+    left a gap.
 - The phase 0 spike in `app/`, with its findings in `app/README.md`. The
   interface replaced it in phase 3.
 - The first fixture family, `tests/quarto`, from phase 0.

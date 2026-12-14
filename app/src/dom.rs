@@ -1128,14 +1128,15 @@ impl Layer {
 }
 
 /// The annotations' shades, for text that one, two, three, or four or more
-/// of them cover: a translucent yellow, more opaque and warmer each time, as
-/// highlighter strokes are darker where they cross. A word annotated inside
-/// an annotated paragraph shows. Distinct from the focus over them.
+/// of them cover: translucent yellow, then amber, orange and deep orange, as
+/// highlighter strokes are darker where they cross. Each step is a contrast
+/// of 1.3 or more, to be seen at a glance: a word annotated inside an
+/// annotated paragraph stands out.
 const SHADES: [&str; 4] = [
     "rgb(255 200 0 / 0.5)",
-    "rgb(255 180 0 / 0.65)",
-    "rgb(255 160 0 / 0.78)",
-    "rgb(255 140 0 / 0.88)",
+    "rgb(255 165 0 / 0.8)",
+    "rgb(245 125 0 / 0.88)",
+    "rgb(230 90 0 / 0.92)",
 ];
 
 /// `coverage` of `spans` in the shades of `layer`: a count past its last
@@ -1154,8 +1155,9 @@ fn shaded(layer: Layer, spans: &[Span]) -> Vec<(Span, usize)> {
     stretches
 }
 
-/// The colour of what is in focus, over the shades.
-const FOCUS: &str = "rgb(255 120 0 / 0.55)";
+/// The colour of what is in focus, over the shades: rose, a hue none of
+/// them has, so that an annotation in focus does not look like several.
+const FOCUS: &str = "rgb(225 45 115 / 0.42)";
 
 /// The styles of both layers, prose and formulas alike: each shade of the
 /// annotations, then the focus.
@@ -1165,8 +1167,11 @@ const FOCUS: &str = "rgb(255 120 0 / 0.55)";
 /// show it (`Formula::boxes`), not on its element: display math is a block
 /// box as wide as the page, in MathML as in KaTeX and MathJax, while those
 /// boxes are as wide as the formula. A part of a MathML formula is marked on
-/// its own elements, whose boxes are as wide as they are. KaTeX named its
-/// boxes `base` until 0.19, and `katex-base` since.
+/// its own elements, whose boxes are as wide as they are; but MathML lays a
+/// space out without height, leaving its background nothing to show, so a
+/// marked space casts its shade instead, a band the height of a line clipped
+/// to its width, which changes nothing of the layout. KaTeX named its boxes
+/// `base` until 0.19, and `katex-base` since.
 fn stylesheet() -> String {
     let mut css = String::new();
     let mut shade = |layer: Layer, count: usize, color: &str| {
@@ -1176,7 +1181,8 @@ fn stylesheet() -> String {
              math{mark} > *,\nmath {mark},\n\
              .katex{mark} > .katex-html > :is(.base, .katex-base),\n\
              mjx-container{mark} > :is(mjx-math, svg),\n\
-             span.math{mark} {{ background-color: {color}; }}\n",
+             span.math{mark} {{ background-color: {color}; }}\n\
+             math mspace{mark} {{ box-shadow: 0 -0.3em 0 0.5em {color}; clip-path: inset(-1em 0); }}\n",
             layer.highlight(count)
         ));
     };

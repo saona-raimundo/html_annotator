@@ -110,14 +110,20 @@ so it cannot be checked there.
 - **Where annotations overlap, they show darker.** A word annotated inside
   an annotated paragraph would otherwise not show, since one highlight paints
   the union of its ranges. The core's `coverage` counts the annotations over
-  each stretch, and each count has its shade: a translucent yellow, more
-  opaque and warmer for two, three, and four or more, as highlighter strokes
-  are darker where they cross. Each shade is a highlight of its own, so
-  that the shades never stack on the browser's terms, and a formula's mark
-  carries its shade as its value; inside native MathML the largest elements
-  covered alike are marked, and an element without text, a space, takes the
-  shade it stands inside, leaving no gap. What is in focus has one shade,
-  over the others.
+  each stretch, and each count has its shade: translucent yellow for one,
+  then amber, orange and deep orange for two, three, and four or more, as
+  highlighter strokes are darker where they cross. Each step is a contrast
+  of 1.3 or more, by WCAG's measure, to be seen at a glance: the first
+  shades had 1.17 between one annotation and two, and an overlap was easy to
+  miss. Each shade is a highlight of its own, so that the shades never stack
+  on the browser's terms, and a formula's mark carries its shade as its
+  value; inside native MathML the largest elements covered alike are
+  marked. A space takes the shade it stands inside, leaving no gap: MathML
+  lays a space out without height, so it casts its shade as a band the
+  height of a line, clipped to its width, which changes nothing of the
+  layout, as padding would in Chrome. What is in focus is rose, a hue none
+  of the shades has, so that an annotation in focus does not look like
+  several; the shades still show through it.
 - **A selection inside one MathML formula quotes that part of it.** The
   specification made formulas atomic until the first review, when a reader
   wanted to comment on the summand of a display formula alone. It now says

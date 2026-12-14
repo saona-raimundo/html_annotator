@@ -434,18 +434,49 @@ async fn focus_is_a_layer_of_its_own() {
     assert_eq!(painter.painted(Layer::Focus), 0);
 }
 
-/// How light a CSS colour, `rgb(…)` or `rgba(…)`, looks over white: the sum
-/// of its channels once composited, 765 for white itself.
-fn lightness(color: &str) -> f64 {
+/// A CSS colour, `rgb(…)` or `rgba(…)`: its channels, then its alpha.
+fn rgba(color: &str) -> [f64; 4] {
     let numbers: Vec<f64> = color
         .split(|c: char| !(c.is_ascii_digit() || c == '.'))
         .filter_map(|part| part.parse().ok())
         .collect();
-    let alpha = numbers.get(3).copied().unwrap_or(1.0);
-    numbers[..3]
-        .iter()
-        .map(|channel| 255.0 - alpha * (255.0 - channel))
-        .sum()
+    [
+        numbers[0],
+        numbers[1],
+        numbers[2],
+        numbers.get(3).copied().unwrap_or(1.0),
+    ]
+}
+
+/// The colour `top` gives over `under`.
+fn over(top: [f64; 4], under: [f64; 3]) -> [f64; 3] {
+    [0, 1, 2].map(|i| top[3] * top[i] + (1.0 - top[3]) * under[i])
+}
+
+const WHITE: [f64; 3] = [255.0; 3];
+
+/// How light a CSS colour looks over white: the sum of its channels once
+/// composited, 765 for white itself.
+fn lightness(color: &str) -> f64 {
+    over(rgba(color), WHITE).iter().sum()
+}
+
+/// The contrast between two colours as WCAG measures it, from their
+/// relative luminance: 1 for one colour, 21 for black and white.
+fn contrast(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let luminance = |rgb: [f64; 3]| {
+        let linear = rgb.map(|channel| {
+            let c = channel / 255.0;
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        });
+        0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+    };
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
 /// The background colour the frame's stylesheets give `selector`.
@@ -494,17 +525,28 @@ async fn where_annotations_overlap_they_show_darker() {
     assert_eq!(painter.painted_in(Layer::Annotations, 4), 1);
     assert_eq!(painter.painted(Layer::Annotations), 1);
 
-    // Each shade darker than the one before.
-    let shades: Vec<f64> = (1..=4)
-        .map(|count| {
-            let selector = format!("::highlight({})", Layer::Annotations.highlight(count));
-            lightness(&rule_background(&f.document, &selector).unwrap())
-        })
+    // Each shade darker than the one before, by enough to tell at a glance:
+    // a contrast of 1.3 at least, over white. The first shades had 1.17
+    // between one annotation and two, and an overlap was easy to miss.
+    let colour =
+        |name: &str| rgba(&rule_background(&f.document, &format!("::highlight({name})")).unwrap());
+    let shades: Vec<[f64; 3]> = (1..=4)
+        .map(|count| over(colour(Layer::Annotations.highlight(count)), WHITE))
         .collect();
-    assert!(
-        shades.windows(2).all(|pair| pair[1] < pair[0]),
-        "{shades:?}"
-    );
+    for pair in shades.windows(2) {
+        let step = contrast(pair[0], pair[1]);
+        assert!(step >= 1.3, "{step:.3} from {:?} to {:?}", pair[0], pair[1]);
+    }
+    // And what is in focus, over one annotation, looks like no number of
+    // them: far, in colour, from every shade.
+    let focus = over(colour(Layer::Focus.highlight(1)), shades[0]);
+    for shade in &shades {
+        let apart = (0..3)
+            .map(|i| (focus[i] - shade[i]).powi(2))
+            .sum::<f64>()
+            .sqrt();
+        assert!(apart >= 50.0, "{focus:?} is {apart:.1} from {shade:?}");
+    }
 
     // What is in focus is in focus once, however many say so.
     painter
@@ -527,6 +569,16 @@ async fn where_annotations_overlap_in_a_formula_it_shows_darker() {
         f.element(selector, i)
             .get_attribute(Layer::Annotations.attribute())
     };
+    let style = |selector: &str, property: &str| {
+        f.window
+            .get_computed_style(&f.element(selector, 0))
+            .unwrap()
+            .unwrap()
+            .get_property_value(property)
+            .unwrap()
+    };
+    let laid_out = f.element("math", 0).get_bounding_client_rect();
+    assert_eq!(style("mspace", "box-shadow"), "none");
     painter
         .paint(
             &page,
@@ -541,8 +593,18 @@ async fn where_annotations_overlap_in_a_formula_it_shows_darker() {
     assert_eq!(shade("mi", 2).as_deref(), Some("1"));
     // Inside the subscript, nothing more: it is one box.
     assert_eq!(shade("mi", 0), None);
-    // The space between shaded elements is shaded too, leaving no gap.
+    // The space between shaded elements is shaded too, leaving no gap. It
+    // has no height to paint a background on, so it casts its shade as a
+    // band clipped to its width; and the formula is laid out as it was.
     assert_eq!(shade("mspace", 0).as_deref(), Some("1"));
+    let band = style("mspace", "box-shadow");
+    assert!(band.contains(&style("mo", "background-color")), "{band}");
+    assert_ne!(style("mspace", "clip-path"), "none");
+    let now = f.element("math", 0).get_bounding_client_rect();
+    assert_eq!(
+        (now.top(), now.height()),
+        (laid_out.top(), laid_out.height())
+    );
     let background = |selector: &str| {
         let style = f
             .window
