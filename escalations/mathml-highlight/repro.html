@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8" />
+<title>::highlight() on MathML operators</title>
+<style>
+    body {
+        font-size: 40px;
+        font-family: serif;
+    }
+    ::highlight(test) {
+        background-color: rgb(255 200 0 / 0.55);
+    }
+</style>
+<!--
+    Everything in <body> is in one highlight. Expected: every glyph has the
+    highlight's background, operators included. See README.md for what
+    Chromium and Firefox do instead.
+-->
+<p>
+    Inline:
+    <math><mi>O</mi><mo stretchy="false">(</mo><mn>1</mn><mo>/</mo><mi>n</mi><mo stretchy="false">)</mo></math>
+</p>
+<math display="block">
+    <mrow>
+        <mover><mi>p</mi><mo accent="true">^</mo></mover>
+        <mo stretchy="true" form="prefix">(</mo><mi>a</mi><mo stretchy="true" form="postfix">)</mo>
+        <mo>=</mo>
+        <munderover><mo>&#x2211;</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>n</mi></munderover>
+        <mo>{</mo><mi>x</mi><mo>}</mo>
+        <mo>&gt;</mo><mn>0</mn>
+    </mrow>
+</math>
+<p id="status">no Highlight API</p>
+<script>
+    const range = new Range();
+    range.selectNodeContents(document.body);
+    CSS.highlights.set("test", new Highlight(range));
+    document.getElementById("status").textContent = navigator.userAgent;
+</script>
+</html>
