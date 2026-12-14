@@ -67,6 +67,7 @@ features = [
     "Node",
     "Navigator",
     "NodeList",
+    "PointerEvent",
     "Range",
     "Response",
     "ScrollIntoViewOptions",
@@ -95,7 +96,9 @@ web-sys = { version = "0.3", features = [
     "DataTransferItemList",
     "EventInit",
     "FilePropertyBag",
+    "KeyboardEventInit",
     "MouseEventInit",
+    "PointerEventInit",
 ] }
 
 # Size matters more than compile time for something served over the wire.

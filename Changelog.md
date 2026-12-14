@@ -147,6 +147,10 @@ Also, we try to adhere to the [Conventional Commits specification](https://www.c
     part as TeX made from the formula's MathML (core: `mathml`), as it now
     also does a whole formula whose page carries no TeX: hand-written
     MathML, MathJax 3 saved after it ran.
+  - The sidebar is resized by dragging its edge, or with the arrow keys,
+    between 240 pixels and what leaves the document 320, and hidden or
+    shown with *Annotations* in the bar, which counts the annotations. Both
+    are kept in this browser.
   - The interface tests let the app of the test before finish what it had
     scheduled before they clear what this browser keeps.
 - The phase 0 spike in `app/`, with its findings in `app/README.md`. The

@@ -567,12 +567,16 @@ fn import(app: &Mounted<impl Sized>, name: &str, text: &str) {
     input.dispatch_event(&event("change")).unwrap();
 }
 
-/// Forget what this origin's storage keeps, so tests do not see each other.
+/// Forget what this origin's storage keeps, so tests do not see each other:
+/// annotations, and how the sidebar was laid out.
 fn forget_everything() {
     let storage = web_sys::window().unwrap().local_storage().unwrap().unwrap();
     let keys: Vec<String> = (0..storage.length().unwrap())
         .filter_map(|i| storage.key(i).unwrap())
-        .filter(|key| key.starts_with("html-annotator/annotations/"))
+        .filter(|key| {
+            key.starts_with("html-annotator/annotations/")
+                || key.starts_with("html-annotator/sidebar")
+        })
         .collect();
     for key in keys {
         storage.remove_item(&key).unwrap();
@@ -906,6 +910,122 @@ async fn part_of_a_display_formula_is_annotated_and_exported_as_tex() {
     app.press(".export", "Markdown (.md)");
     let (_, text) = last_download().expect("a download");
     assert!(text.contains("\n> $\\mathbf{1}\\{X_{i}=a\\}$\n"), "{text}");
+    forget_everything();
+}
+
+// ------------------------------------------------------------- the sidebar
+
+/// How wide the sidebar and the frame beside it are drawn.
+fn widths(app: &Mounted<impl Sized>) -> (f64, f64) {
+    let width = |selector| app.find(selector).get_bounding_client_rect().width();
+    (width(".sidebar"), width("iframe"))
+}
+
+/// Drag the sidebar's edge to `x` of the window, as a pointer does.
+fn drag_edge(app: &Mounted<impl Sized>, x: f64) {
+    let edge = app.find(".splitter");
+    let at = edge.get_bounding_client_rect();
+    let pointer = |name: &str, x: f64| {
+        let init = web_sys::PointerEventInit::new();
+        init.set_bubbles(true);
+        init.set_pointer_id(1);
+        init.set_client_x(x as i32);
+        init.set_client_y((at.top() + 10.0) as i32);
+        let event = web_sys::PointerEvent::new_with_event_init_dict(name, &init).unwrap();
+        edge.dispatch_event(&event).unwrap();
+    };
+    pointer("pointerdown", at.left() + at.width() / 2.0);
+    pointer("pointermove", x);
+    pointer("pointerup", x);
+}
+
+#[wasm_bindgen_test]
+async fn the_sidebar_is_hidden_and_shown_again() {
+    let app = mount().await;
+    let (window, document) = app.open("toy.html", DOCUMENT).await;
+    comment_on(&app, &window, &document, "alphabet", "finite", "Here").await;
+    let frame = widths(&app).1;
+
+    app.find(".sidebar-toggle")
+        .unchecked_into::<HtmlElement>()
+        .click();
+    until("the sidebar to go", || {
+        app.find(".sidebar").has_attribute("hidden")
+    })
+    .await;
+    assert!(app.find(".splitter").has_attribute("hidden"));
+    // The document takes its room, and the button still says how many
+    // annotations there are.
+    until("a wider frame", || widths(&app).1 > frame + 200.0).await;
+    assert_eq!(
+        app.find(".sidebar-toggle")
+            .get_attribute("aria-pressed")
+            .as_deref(),
+        Some("false")
+    );
+    assert_eq!(app.text(".sidebar-toggle .count"), "1");
+
+    // Hidden it stays, on the next visit, until shown again.
+    drop(app);
+    let app = mount_again();
+    app.open("toy.html", DOCUMENT).await;
+    assert!(app.find(".sidebar").has_attribute("hidden"));
+    app.find(".sidebar-toggle")
+        .unchecked_into::<HtmlElement>()
+        .click();
+    until("the sidebar back", || {
+        !app.find(".sidebar").has_attribute("hidden")
+    })
+    .await;
+    forget_everything();
+}
+
+#[wasm_bindgen_test]
+async fn the_sidebar_is_as_wide_as_its_edge_is_dragged_within_limits() {
+    let app = mount().await;
+    app.open("toy.html", DOCUMENT).await;
+    let main = app.find("main").get_bounding_client_rect();
+    let near = |width: f64| (widths(&app).0 - width).abs() < 1.0;
+    let said = || {
+        app.find(".splitter")
+            .get_attribute("aria-valuenow")
+            .and_then(|value| value.parse::<f64>().ok())
+            .unwrap_or_default()
+    };
+    let press = |key: &str| {
+        let init = web_sys::KeyboardEventInit::new();
+        init.set_bubbles(true);
+        init.set_key(key);
+        let event =
+            web_sys::KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &init).unwrap();
+        app.find(".splitter").dispatch_event(&event).unwrap();
+    };
+
+    // Its edge follows the pointer, and the frame gives up the room.
+    let frame = widths(&app).1;
+    drag_edge(&app, main.right() - 500.0);
+    until("500 pixels", || near(500.0)).await;
+    assert!(widths(&app).1 < frame);
+    // No narrower than 240 pixels, however far to the right, and that is
+    // where the next step starts from: one step left is one step wider.
+    drag_edge(&app, main.right() - 100.0);
+    until("the narrowest", || near(240.0)).await;
+    assert_eq!(said(), 240.0);
+    press("ArrowLeft");
+    until("a step wider", || near(256.0)).await;
+    // No wider than leaves the document 320, however far to the left.
+    drag_edge(&app, main.left() + 100.0);
+    let widest = main.width() - 320.0;
+    until("the widest", || near(widest)).await;
+    assert!((said() - widest).abs() < 1.0);
+    press("ArrowRight");
+    until("a step narrower", || near(widest - 16.0)).await;
+
+    // And the next visit finds it as it was left.
+    drop(app);
+    let app = mount_again();
+    app.open("toy.html", DOCUMENT).await;
+    assert!((widths(&app).0 - (widest - 16.0)).abs() < 1.0);
     forget_everything();
 }
 

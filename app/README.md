@@ -13,7 +13,8 @@ page.
 - **The sidebar** lists every annotation in document order under its
   nearest heading, with the quote and the comment. Clicking one brings it
   into view and puts it in focus; an annotation whose text is gone is listed
-  under *Unanchored* rather than dropped (F4).
+  under *Unanchored* rather than dropped (F4). Drag its edge to make it
+  wider or narrower, and hide or show it with *Annotations* in the bar.
 - **Export** the annotations as a W3C `AnnotationCollection` (`.jsonld`,
   F5) or as Markdown, with formulas as TeX, to download or copy (F6).
 - **Import** a `.jsonld` file, a collaborator's say: its annotations are
@@ -217,6 +218,14 @@ the app's floor rather than the core's.
   nothing, while the old highlights still showed. The frame is now keyed by
   a number each showing takes, which also makes a change of sandbox a fresh
   frame rather than a navigation of the old one.
+- **The sidebar's width is the reader's, within limits.** Its edge is a
+  separator to drag, or to move with the arrow keys, between 240 pixels and
+  what leaves the document 320; the stylesheet holds the same limits when
+  the window narrows, and below 720 pixels the sidebar goes under the
+  document at full width. *Annotations* in the bar hides it and shows it
+  again, with the number of annotations. Both are kept in this browser, as
+  the settings are. While the edge is dragged the pointer is captured and
+  the frame ignores it, which would otherwise take the moves over it.
 - **A folder's document is shown as a copy, and annotated as itself.**
   A frame cannot reach the files beside a document on disk, so the copy it
   shows names them by `blob:` URLs. Every element attribute that loads a

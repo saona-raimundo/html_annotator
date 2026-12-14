@@ -70,6 +70,8 @@ The design is in [Specification and plan.md](Specification%20and%20plan.md).
     offers to comment.
   - Part of a MathML formula can be quoted, the summand of a sum say, and
     the Markdown export writes it as TeX made from the formula's MathML.
+  - The sidebar is resized by dragging its edge, and hidden or shown with
+    *Annotations* in the bar.
 
 ## Layout
 

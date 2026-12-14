@@ -218,6 +218,8 @@ pub struct Ui {
     folder: StoredValue<Option<Rc<folder::Folder>>, LocalStorage>,
     /// Its documents, when it holds several and the reader is to choose.
     choices: RwSignal<Vec<String>>,
+    /// Whether the sidebar shows, and how wide.
+    pub sidebar: RwSignal<sidebar::Layout>,
 }
 
 impl Ui {
@@ -283,6 +285,7 @@ impl Ui {
             frame: StoredValue::new_local(None),
             folder: StoredValue::new_local(None),
             choices: RwSignal::new(Vec::new()),
+            sidebar: RwSignal::new(sidebar::Layout::load()),
         }
     }
 
@@ -913,6 +916,7 @@ pub fn App() -> impl IntoView {
                 {move || ui.opened.with(|opened| opened.as_ref().map(|o| o.name.clone()))}
             </span>
             <span class="spacer"></span>
+            <sidebar::Toggle />
             <settings::SettingsMenu />
         </header>
         {move || {
@@ -928,7 +932,11 @@ pub fn App() -> impl IntoView {
                     }
                 })
         }}
-        <main>
+        // The sidebar's width as a variable, which narrow screens, where it
+        // goes below the document, leave unused.
+        <main style=move || {
+            format!("--sidebar-width: {}px", ui.sidebar.with(|layout| layout.width))
+        }>
             <div
                 class="stage"
                 on:dragover=move |ev| ev.prevent_default()
@@ -966,6 +974,7 @@ pub fn App() -> impl IntoView {
                 {move || (!ui.choices.with(Vec::is_empty)).then(|| view! { <folder::Chooser /> })}
                 <overlays::Overlays />
             </div>
+            <sidebar::Splitter />
             <sidebar::Sidebar />
         </main>
     }
