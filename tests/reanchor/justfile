@@ -1,0 +1,17 @@
+# List available commands by default
+default:
+    @just --list --list-prefix "··· "
+
+# Render both versions with the installed Quarto into producers/
+#
+# Named by version and Quarto's version: every pair of renderings must
+# re-anchor the same way.
+render:
+    #!/usr/bin/env sh
+    set -eu
+    version="$(quarto --version)"
+    mkdir -p producers
+    for v in v1 v2; do
+        quarto render "$v.qmd" --to html
+        mv "$v.html" "producers/$v-quarto-$version.html"
+    done

@@ -39,7 +39,12 @@ The design is in [Specification and plan.md](Specification%20and%20plan.md).
   (F6), and import merged by id with a report of what could not be read
   (F7); each document's annotations are also kept in this browser, by its
   hash.
-- Next: phase 5, the fixture corpus, schema validation and the deploy.
+- **Phase 5, fixtures and CI: done.** A corpus of three families (plain
+  HTML, a Quarto report, two versions of one for re-anchoring) checked in
+  Firefox and Chrome against what each document says ([tests/](tests/README.md));
+  every file the core writes validated against the W3C's own conformance
+  schemas; the export, import, export round trip; and a GitHub Pages deploy.
+- Next: phase 6, the stretch goals.
 
 ## Layout
 
@@ -59,10 +64,10 @@ The design is in [Specification and plan.md](Specification%20and%20plan.md).
 - `app/`: the web app (Leptos and trunk), a crate and workspace of its own.
   `src/dom.rs` is the DOM layer and `src/ui/` the interface, tested in real
   browsers by `tests/dom.rs` and `tests/ui.rs`.
-- `tests/w3c/`: the Recommendation's example annotations, checked by
-  `tests/w3c.rs`.
-- `tests/quarto/`: the first fixture family, a Quarto document with MathML and
-  its rendering.
+- `tests/`: the fixture corpus (`plain`, `quarto`, `reanchor`), checked in
+  browsers by `app/tests/fixtures.rs`; and `w3c/`, the Recommendation's
+  examples (`tests/w3c.rs`) and the W3C's conformance schemas
+  (`tests/schemas.rs`). See [tests/README.md](tests/README.md).
 - `escalations/`: upstream bugs found along the way, each with a minimal
   reproduction.
 
@@ -72,7 +77,7 @@ The design is in [Specification and plan.md](Specification%20and%20plan.md).
 cargo test                  # the core
 cargo clippy --all-targets -- -D warnings
 cd app && just serve        # the app, at http://localhost:8080
-cd app && just test         # the DOM layer, in Firefox and Chrome
+cd app && just test         # the browser tests, in Firefox and Chrome
 ```
 
 See [app/README.md](app/README.md) for the app.

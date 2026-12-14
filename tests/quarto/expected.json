@@ -1,0 +1,79 @@
+{
+  "fixture": "quarto",
+  "kind": "projection",
+  "source": "source.qmd",
+  "provenance": "Rendered from source.qmd by Quarto with embed-resources and html-math-method: mathml (justfile). The counts were measured in phase 0, the same in Chromium 152 and Firefox 162. The quotes are what source.qmd says the text reads: formulas as the token text of their MathML in document order (\\hat{p} is p followed by U+0302 in its own element; \\qquad renders no text), and as their TeX in the Markdown export. Quarto closes the document with a heading of its own, \"Footnotes\", over the footnote of section 3.",
+  "projection": {
+    "code_points": 1466,
+    "text_nodes": 231,
+    "formulas": 16,
+    "tex": 16,
+    "display": 2
+  },
+  "headings": [
+    "Convergence of a toy estimator",
+    "1. Setup",
+    "2. Assumptions",
+    "3. Convergence",
+    "4. Notation and characters",
+    "5. Repetition",
+    "Footnotes"
+  ],
+  "quotes": [
+    {
+      "id": "inline-math",
+      "from": "the value converges at rate",
+      "to": "O(1",
+      "exact": "the value converges at rate O(1/n)",
+      "heading": "3. Convergence",
+      "markdown": "the value converges at rate $O(1/n)$",
+      "notes": "Stops inside an inline formula, which is taken whole. The specification's own example."
+    },
+    {
+      "id": "display-math",
+      "from": "empirical frequency",
+      "to": "1n",
+      "exact": "empirical frequency\np̂n(a)=1n∑i=1n𝟏{Xi=a},a∈𝒜.",
+      "heading": "1. Setup",
+      "markdown": "empirical frequency $$\\hat{p}_n(a) = \\frac{1}{n} \\sum_{i=1}^{n} \\mathbf{1}\\{X_i = a\\}, \\qquad a \\in \\mathcal{A}.$$",
+      "notes": "Stops inside a display formula; its TeX, which Pandoc writes between newlines, comes out on one line."
+    },
+    {
+      "id": "outside-the-bmp",
+      "from": "such as 𝒜",
+      "to": "𝒫 lie",
+      "exact": "such as 𝒜 and 𝒫 lie",
+      "heading": "4. Notation and characters",
+      "markdown": "such as 𝒜 and 𝒫 lie",
+      "notes": "𝒜 and 𝒫 are one code point each, two UTF-16 code units each."
+    },
+    {
+      "id": "combining-mark",
+      "from": "Zoe",
+      "to": "Zoe",
+      "exact": "Zoë",
+      "heading": "4. Notation and characters",
+      "markdown": "Zoë",
+      "notes": "Selected up to the e; the combining diaeresis comes along."
+    },
+    {
+      "id": "family",
+      "from": "family ",
+      "to": "👩",
+      "exact": "family 👩‍👩‍👧",
+      "heading": "4. Notation and characters",
+      "markdown": "family 👩‍👩‍👧",
+      "notes": "Selected up to the first person; the whole family is one grapheme cluster."
+    },
+    {
+      "id": "ambiguous",
+      "from": "the value converges",
+      "occurrence": 3,
+      "to": "converges",
+      "exact": "the value converges",
+      "heading": "5. Repetition",
+      "markdown": "the value converges",
+      "notes": "The phrase occurs four times; the context makes the third one unique."
+    }
+  ]
+}

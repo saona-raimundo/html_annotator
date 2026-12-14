@@ -19,8 +19,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
-      # The unit tests on projection strings, and tests/w3c.rs: every example
-      # annotation of the Recommendation must round-trip through the model.
+      # The unit tests on projection strings; tests/w3c.rs, every example
+      # annotation of the Recommendation round-tripped through the model; and
+      # tests/schemas.rs, every file the crate writes against the W3C's own
+      # conformance schemas.
       - run: cargo test
 
   # The declared rust-version is a promise; check it holds rather than
@@ -39,7 +41,7 @@ jobs:
   # The app is a consumer of the core, compiled to wasm32. It catches what the
   # native tests cannot: a core dependency that will not build for the
   # browser, or a type the app needs that was never made public. Checked on
-  # every PR; built and published once pages.yml exists (phase 5).
+  # every PR; built and published from main, in pages.yml.
   app:
     runs-on: ubuntu-latest
     defaults:
@@ -57,8 +59,9 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --target wasm32-unknown-unknown --all-targets -- -D warnings
 
-  # The DOM layer and the interface in real browsers: tests/dom.rs and
-  # tests/ui.rs under wasm-bindgen-test, headless in Firefox and in Chrome. GitHub's Ubuntu image carries both
+  # The DOM layer, the interface and the fixture corpus in real browsers:
+  # tests/dom.rs, tests/ui.rs and tests/fixtures.rs under wasm-bindgen-test,
+  # headless in Firefox and in Chrome. GitHub's Ubuntu image carries both
   # browsers and their drivers. The runner must be the version of wasm-bindgen
   # in Cargo.lock, or it refuses the test module.
   dom:
@@ -83,6 +86,6 @@ jobs:
       # they are read by the shell: the `env` expression context only holds
       # what the workflow itself sets.
       - name: Firefox
-        run: GECKODRIVER="$GECKOWEBDRIVER/geckodriver" cargo test --locked --target wasm32-unknown-unknown --test dom --test ui
+        run: GECKODRIVER="$GECKOWEBDRIVER/geckodriver" cargo test --locked --target wasm32-unknown-unknown --test dom --test ui --test fixtures
       - name: Chrome
-        run: CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver" cargo test --locked --target wasm32-unknown-unknown --test dom --test ui
+        run: CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver" cargo test --locked --target wasm32-unknown-unknown --test dom --test ui --test fixtures

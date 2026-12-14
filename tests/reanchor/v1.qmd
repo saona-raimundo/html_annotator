@@ -1,0 +1,24 @@
+---
+title: "Re-anchoring"
+format:
+  html:
+    minimal: true
+    embed-resources: true
+    html-math-method: mathml
+---
+
+## Results
+
+The estimator is unbiased. Under assumption A2, the value converges at rate $O(1/n)$ in mean square.
+
+The bound holds for every alphabet with at least two letters.
+
+```{=html}
+<p>Wrapped by hand: alpha beta gamma delta.</p>
+```
+
+## Discussion
+
+This sentence is removed in the second version.
+
+First, we repeat the same phrase here. Then we repeat the same phrase again.

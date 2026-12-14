@@ -80,6 +80,7 @@ features = [
 # how to run it, which needs wasm-bindgen-test-runner of the same version as
 # wasm-bindgen in Cargo.lock.
 wasm-bindgen-test = "0.3"
+serde = { version = "1", features = ["derive"] }
 # DOMParser parses with scripting disabled, as the sandboxed frame does, and
 # gives a document without the cost of a frame where no layout is needed.
 web-sys = { version = "0.3", features = [
@@ -97,10 +98,8 @@ opt-level = "z"
 lto = true
 codegen-units = 1
 panic = "abort"
-# wasm-bindgen 0.2.130 warns that this also strips the `target_features`
-# section it reads to detect Wasm features, and suggests stripping with
-# wasm-opt instead. `strip = "debuginfo"` silences it at the cost of the name
-# section: 678 KB of wasm instead of 407 KB, measured on the phase 0 spike.
-# Kept until the deploy (phase 5), which can run wasm-opt through trunk's
-# `data-wasm-opt`.
-strip = true
+# Debug info only: `strip = true` also removed the `target_features` section
+# wasm-bindgen reads to detect Wasm features, and it warned. The rest is
+# stripped by wasm-opt, which trunk runs (index.html): 608 KB of wasm against
+# 657 KB with `strip = true`, measured on the app of phase 5.
+strip = "debuginfo"

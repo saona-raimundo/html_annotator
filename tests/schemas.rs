@@ -1,0 +1,307 @@
+//! Every file this crate writes, against the W3C's own conformance tests.
+//!
+//! The Web Annotation Working Group wrote the tests for the data model as
+//! JSON Schemas, one per requirement, grouped by `.test` files into the MUSTs
+//! and the optional features (`tests/w3c/annotation-tests`, unmodified). Here
+//! the annotations and collections this crate makes, made the way the app
+//! makes them, are validated against all of them:
+//!
+//! * every MUST holds, for annotations, collections and pages;
+//! * every optional feature the specification says this tool implements
+//!   (creator, created, generator, a TextualBody, a specific resource with a
+//!   TimeState and both selectors…) is found, by name;
+//! * and, to check the harness rather than the crate, every example of the
+//!   Recommendation passes every MUST too.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use html_annotator::{Agent, Annotation, Projection, Span, export, select, timestamp};
+
+fn suite() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/w3c/annotation-tests")
+}
+
+fn read(path: &Path) -> Value {
+    let text = std::fs::read_to_string(path)
+        .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{} is not JSON: {e}", path.display()))
+}
+
+/// Serves `definitions/*.json` by the names the assertions refer to them by,
+/// `annotations.json#/definitions/…`: the suite's own harness resolves them
+/// the same way, side by side.
+struct Definitions(Vec<(String, Value)>);
+
+impl jsonschema::Retrieve for Definitions {
+    fn retrieve(
+        &self,
+        uri: &jsonschema::Uri<String>,
+    ) -> Result<Value, Box<dyn std::error::Error + Send + Sync>> {
+        let name = uri.path().as_str().rsplit('/').next().unwrap_or_default();
+        self.0
+            .iter()
+            .find(|(known, _)| known == name)
+            .map(|(_, definition)| definition.clone())
+            .ok_or_else(|| format!("no definition for {uri}").into())
+    }
+}
+
+/// One requirement: its schema, compiled, and what it says about itself.
+struct Assertion {
+    name: String,
+    kind: String,
+    expected_valid: bool,
+    validator: jsonschema::Validator,
+}
+
+impl Assertion {
+    fn holds(&self, instance: &Value) -> bool {
+        self.validator.is_valid(instance) == self.expected_valid
+    }
+}
+
+/// The assertions of one `.test` file, `annotations/annotationMusts.test`
+/// for instance, with the definitions they refer to registered under the
+/// names they use for them.
+fn assertions(test: &str) -> Vec<Assertion> {
+    let root = suite();
+    let definitions: Vec<(String, Value)> = std::fs::read_dir(root.join("definitions"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|e| e == "json"))
+        .map(|path| {
+            let name = path.file_name().unwrap().to_string_lossy().to_string();
+            (name, read(&path))
+        })
+        .collect();
+
+    read(&root.join(test))["assertions"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{test} lists no assertions"))
+        .iter()
+        .map(|path| {
+            let path = path.as_str().expect("assertions are paths");
+            let schema = read(&root.join(path));
+            let validator = jsonschema::options()
+                .with_draft(jsonschema::Draft::Draft4)
+                .should_validate_formats(true)
+                .with_retriever(Definitions(definitions.clone()))
+                .build(&schema)
+                .unwrap_or_else(|e| panic!("{path} does not compile: {e}"));
+            Assertion {
+                name: path
+                    .rsplit('/')
+                    .next()
+                    .unwrap()
+                    .trim_end_matches(".json")
+                    .to_string(),
+                kind: schema["assertionType"]
+                    .as_str()
+                    .unwrap_or("must")
+                    .to_string(),
+                expected_valid: schema["expectedResult"].as_str() != Some("invalid"),
+                validator,
+            }
+        })
+        .collect()
+}
+
+/// Names of the assertions in `test` of `kind` that `instance` fails.
+fn failing(test: &[Assertion], kind: &str, instance: &Value) -> Vec<String> {
+    test.iter()
+        .filter(|a| a.kind == kind && !a.holds(instance))
+        .map(|a| a.name.clone())
+        .collect()
+}
+
+fn holding(test: &[Assertion], instance: &Value) -> Vec<String> {
+    test.iter()
+        .filter(|a| a.kind != "must" && a.holds(instance))
+        .map(|a| a.name.clone())
+        .collect()
+}
+
+// --------------------------------------------------------------- our files
+
+const SOURCE: &str = "ni:///sha-256;f4OxZX_x_FO5LcGBSKHWXfwtSx-j1ncoSt3SABJtkGk";
+
+/// Annotations made as the app makes them: a comment by a named reader
+/// with an ORCID iD, later edited; an anonymous highlight; a comment by a
+/// reader with only the id made for their browser. Each has both selectors
+/// and a TimeState.
+fn ours() -> Vec<Annotation> {
+    let projection = Projection::new(
+        "Under assumption A2, the value converges at rate O(1/n). This follows from the bias.",
+    );
+    let target = |start: usize, end: usize| {
+        select(&projection, Span::new(start, end))
+            .unwrap()
+            .into_target(SOURCE.to_string(), timestamp(1_791_655_200_000))
+    };
+    let created = timestamp(1_791_727_331_000).unwrap();
+    let mut commented = Annotation::new(
+        "urn:uuid:6f1c2e8a-3b0d-4c55-9e2a-1d7f0b9c4a21".to_string(),
+        created.clone(),
+        Some(Agent::person(
+            "https://orcid.org/0000-0002-1825-0097".to_string(),
+            "Rai".to_string(),
+        )),
+        target(21, 55),
+        "Is this bound tight?",
+    );
+    commented.set_comment(
+        "Is this bound tight? The example in §3 suggests otherwise.",
+        timestamp(1_791_727_540_000).unwrap(),
+    );
+    let highlight = Annotation::new(
+        "urn:uuid:0b6f3c1e-7a42-4f0e-9d4b-5c2e8a1f9e37".to_string(),
+        created.clone(),
+        None,
+        target(57, 84),
+        "",
+    );
+    let browser = Annotation::new(
+        "urn:uuid:9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d".to_string(),
+        created,
+        Some(Agent::person(
+            "urn:uuid:3e1f2d4c-5b6a-4789-8a0b-1c2d3e4f5a6b".to_string(),
+            "Renée".to_string(),
+        )),
+        target(0, 19),
+        "Which assumption?",
+    );
+    vec![commented, highlight, browser]
+}
+
+fn collection() -> Value {
+    serde_json::to_value(export(
+        &ours(),
+        "urn:uuid:a3e1c0de-0000-4000-8000-000000000001".to_string(),
+        "urn:uuid:5c7d0000-0000-4000-8000-000000000002".to_string(),
+        Some("Annotations on «Document title»".to_string()),
+    ))
+    .unwrap()
+}
+
+#[test]
+fn our_annotations_meet_every_must() {
+    let musts = assertions("annotations/annotationMusts.test");
+    assert_eq!(musts.len(), 54);
+    for annotation in ours() {
+        let value = serde_json::to_value(&annotation).unwrap();
+        assert_eq!(
+            failing(&musts, "must", &value),
+            Vec::<String>::new(),
+            "{}",
+            annotation.id
+        );
+    }
+}
+
+#[test]
+fn our_collection_and_its_page_meet_every_must() {
+    let collection = collection();
+    let musts = assertions("collections/collectionMusts.test");
+    assert_eq!(failing(&musts, "must", &collection), Vec::<String>::new());
+
+    // The page is embedded, and takes the collection's context; validated on
+    // its own, it is given that context, as a server would serve it.
+    let mut page = collection["first"].clone();
+    page["@context"] = collection["@context"].clone();
+    let musts = assertions("collections/pages/pageMusts.test");
+    assert_eq!(failing(&musts, "must", &page), Vec::<String>::new());
+}
+
+#[test]
+fn the_optional_features_the_specification_promises_are_there() {
+    // The edited comment by a named reader carries everything.
+    let value = serde_json::to_value(&ours()[0]).unwrap();
+    let mut found: Vec<String> = Vec::new();
+    for test in [
+        "annotations/annotationOptionals.test",
+        "annotations/annotationsAgentOptionals.test",
+    ] {
+        found.extend(holding(&assertions(test), &value));
+    }
+    for promised in [
+        // The specification, *Data model*: creator, created and modified,
+        // generator, motivation.
+        "3.3.1-annotationCreatedImplemented",
+        "3.3.1-annotationModifiedImplemented",
+        "3.3.1-annotationCreatorImplemented",
+        "3.3.1-annotationGeneratorImplemented",
+        "3.3.5-annotationMotivationImplemented",
+        // An Agent SHOULD have an IRI, a type and a name.
+        "3.3.2-annotationCreatorAgentIdImplemented",
+        "3.3.2-annotationCreatorAgentTypeImplemented",
+        "3.3.2-annotationCreatorAgentNameImplemented",
+        "3.3.2-annotationGeneratorAgentTypeImplemented",
+        "3.3.2-annotationGeneratorAgentNameImplemented",
+        // The body: a TextualBody in a format, with a purpose, repeating its
+        // creator and created.
+        "3.2.4-bodyETBTypeTextualBody",
+        "3.2.1-bodyFormat",
+        "3.3.5-bodyPurpose",
+        "3.3.1-bodyCreator",
+        "3.3.1-bodyCreated",
+        // A SpecificResource with a TimeState and both text selectors, the
+        // quote with prefix and suffix.
+        "4-targSpecificResource",
+        "4.2-selectorFound",
+        "4.2.4-textQuoteSelector",
+        "4.2.4-prefix",
+        "4.2.4-suffix",
+        "4.2.5-textPositionSelector",
+        "4.3-stateFound",
+        "4.3.1-timeState",
+    ] {
+        assert!(
+            found.iter().any(|name| name == promised),
+            "{promised} is not met; met are {found:?}"
+        );
+    }
+}
+
+#[test]
+fn the_harness_passes_the_recommendation_s_own_examples() {
+    // If these failed, the harness would be wrong, not the examples: they
+    // come from the same working group as the schemas. All but three pass.
+    // Examples 39 to 41 target a Composite, a List and Independents, names
+    // the Recommendation settled on after the suite was written: its
+    // definitions still know only "Choice" (`definitions/choiceSet.json`).
+    // The gap is the suite's, and pinned here so that any other failure
+    // still shows.
+    let musts = assertions("annotations/annotationMusts.test");
+    let mut failures: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for n in 1..=43 {
+        let example = read(
+            &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/w3c/anno{n}.json")),
+        );
+        let failed = failing(&musts, "must", &example);
+        if !failed.is_empty() {
+            failures.insert(format!("anno{n}"), failed);
+        }
+    }
+    let gap = vec!["3.2-targetObjectsRecognized".to_string()];
+    let expected: BTreeMap<String, Vec<String>> = ["anno39", "anno40", "anno41"]
+        .into_iter()
+        .map(|name| (name.to_string(), gap.clone()))
+        .collect();
+    assert_eq!(failures, expected);
+}
+
+#[test]
+fn a_must_that_is_broken_is_caught() {
+    // The negative control: without its @context, an annotation fails the
+    // MUST that asks for one, so a pass above means something.
+    let musts = assertions("annotations/annotationMusts.test");
+    let mut value = serde_json::to_value(&ours()[1]).unwrap();
+    value.as_object_mut().unwrap().remove("@context");
+    assert_eq!(
+        failing(&musts, "must", &value),
+        vec!["3.1-annotationContextValidated".to_string()]
+    );
+}

@@ -73,6 +73,13 @@ pub struct AnnotationPage {
 /// The two ids come from the caller, for the same reason as an annotation's:
 /// minting a UUID is the platform's business. An empty collection has no
 /// pages, since the REC says a page has at least one item.
+///
+/// The page's `partOf` describes the collection, `{id, label, total}`, as in
+/// the REC's example of a page, rather than naming it by IRI alone as the
+/// specification's example does. Both are valid, but the W3C's conformance
+/// tests read `partOf` as an object and fail seven MUSTs on a bare IRI
+/// (`tests/schemas.rs`), and a page served on its own is better off saying
+/// what it belongs to.
 pub fn export(
     annotations: &[Annotation],
     collection_id: String,
@@ -91,11 +98,17 @@ pub fn export(
         })
         .collect();
     let total = items.len() as u64;
+    let mut part_of = Map::new();
+    part_of.insert("id".to_string(), Value::String(collection_id.clone()));
+    if let Some(label) = &label {
+        part_of.insert("label".to_string(), Value::String(label.clone()));
+    }
+    part_of.insert("total".to_string(), Value::from(total));
     let first = (!items.is_empty()).then(|| AnnotationPage {
         context: None,
         id: page_id,
         kind: AnnotationPageType,
-        part_of: Some(Value::String(collection_id.clone())),
+        part_of: Some(Value::Object(part_of)),
         start_index: Some(0),
         items,
         extra: Map::new(),
@@ -325,7 +338,8 @@ mod tests {
         assert_eq!(exported["total"], 1);
         assert_eq!(exported["first"]["id"], "urn:uuid:page");
         assert_eq!(exported["first"]["type"], "AnnotationPage");
-        assert_eq!(exported["first"]["partOf"], "urn:uuid:collection");
+        assert_eq!(exported["first"]["partOf"]["id"], "urn:uuid:collection");
+        assert_eq!(exported["first"]["partOf"]["total"], 1);
         assert_eq!(exported["first"]["startIndex"], 0);
         assert_eq!(exported["first"]["items"][0]["id"], "urn:a");
         assert_eq!(exported["last"], "urn:uuid:page");

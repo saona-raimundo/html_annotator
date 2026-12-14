@@ -61,12 +61,14 @@ just build      # release bundle into ../docs, as CI will publish it
 - `tests/ui.rs`: the interface, mounted whole and driven as a reader would:
   a file through the file input, a selection in the frame, the app's own
   buttons.
+- `tests/fixtures.rs`: the corpus of `../tests`, every rendering against its
+  `expected.json`; `build.rs` lists it.
 - `assets/`: the stylesheet.
 - `../docs`: build output, git-ignored.
 
 ### Testing in browsers
 
-`tests/dom.rs` and `tests/ui.rs` run in a browser, through `wasm-bindgen-test-runner`, which
+`tests/dom.rs`, `tests/ui.rs` and `tests/fixtures.rs` run in a browser, through `wasm-bindgen-test-runner`, which
 `.cargo/config.toml` names as the runner for the wasm target. It has to be
 the version of wasm-bindgen in `Cargo.lock`, which `just setup` installs.
 `just test` needs `geckodriver` and `chromedriver` on the PATH. Without them,

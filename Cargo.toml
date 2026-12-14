@@ -31,3 +31,10 @@ sha2 = "0.10"
 # Default features off as in pdf_annotation_extractor: nothing here needs a
 # time zone database or the current time, which the caller supplies.
 jiff = { version = "0.2", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+# Only for tests/schemas.rs, which validates every file this crate writes
+# against the W3C's own conformance schemas. Without default features: the
+# schemas are vendored, and resolving them over HTTP would pull in a TLS
+# stack for nothing. Its rust-version (1.85) is within ours.
+jsonschema = { version = "0.66", default-features = false }

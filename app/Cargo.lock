@@ -554,6 +554,7 @@ dependencies = [
  "html_annotator",
  "js-sys",
  "leptos",
+ "serde",
  "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",

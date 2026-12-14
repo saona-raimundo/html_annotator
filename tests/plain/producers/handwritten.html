@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Plain fixture</title>
+<style>p { margin: 0.5em 0 }</style>
+<script>var inHead = "never projected";</script>
+</head>
+<body>
+<h1>Plain &amp; simple</h1>
+<p>Entities: caf&eacute;, 5&nbsp;km, &lt;tag&gt; and &#x1D49C; by number.</p>
+<!-- A comment is not text. -->
+<p>Inline <b>bold</b>, <i>italic</i> and <a href="#top">a link</a> run together.</p>
+<script>document.write("never written");</script>
+<noscript><p>Shown with scripts off, never projected.</p></noscript>
+<template><p>Inert.</p></template>
+<style>.unused { color: red }</style>
+<pre>  preformatted
+    text keeps   its spaces</pre>
+<p>Line<br>break, no space in between.</p>
+<ul><li>first item</li><li>second item</li></ul>
+<table><tr><td>cell one</td><td>cell two</td></tr></table>
+<p dir="rtl" lang="he">שלום עולם</p>
+<p>Pretty-printed MathML: <math>
+  <semantics>
+    <mrow><mi>x</mi><mo>+</mo><mn>1</mn></mrow>
+    <annotation encoding="application/x-tex">x+1</annotation>
+  </semantics>
+</math> ends here.</p>
+<p>MathML without TeX: <math><msqrt><mi>y</mi></msqrt></math>.</p>
+<p>Repeated words: the same phrase. Again: the same phrase. Once more: the same phrase.</p>
+</body>
+</html>

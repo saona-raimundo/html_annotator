@@ -71,9 +71,28 @@ Also, we try to adhere to the [Conventional Commits specification](https://www.c
   - Each document's annotations kept in this browser by its hash, restored
     when the same file is opened again; can be turned off, or forgotten for
     one document.
+- Fixtures and CI (phase 5):
+  - A corpus of three families under `tests/`, each rendering checked in
+    Firefox and Chrome against an `expected.json` that states what the
+    document means: `plain` (hand-written HTML for every projection rule,
+    its whole projection derived from the HTML parsing rules), `quarto` (a
+    report with inline and display math, characters outside the BMP, a
+    combining mark, a family emoji, a repeated phrase) and `reanchor` (two
+    versions of one document: shifted, suffix-edited, re-wrapped, removed
+    and repeated quotes). `app/build.rs` finds them.
+  - `tests/schemas.rs`: every file the core writes, annotations, collection
+    and page, validated against the W3C's own conformance schemas, vendored.
+    Every MUST holds and every optional feature the specification promises
+    is there. The Recommendation's examples pass every MUST but three, which
+    the suite predates.
+  - The page of an export now describes its collection in `partOf`
+    (`id`, `label`, `total`), as in the REC's example, rather than naming it
+    by IRI: the conformance schemas require the object.
+  - The export, import, export round trip on every fixture.
+  - `pages.yml` publishes the app to GitHub Pages. Release builds are
+    stripped by wasm-opt: 608 KB, and no more wasm-bindgen warning.
 - The phase 0 spike in `app/`, with its findings in `app/README.md`. The
   interface replaced it in phase 3.
-- A first fixture family, `tests/quarto`: a Quarto document with MathML,
-  rendered by Quarto 1.8.27.
+- The first fixture family, `tests/quarto`, from phase 0.
 - An escalation, `escalations/mathml-highlight`: neither Chromium nor Firefox
   styles stretchy MathML operators with `::highlight()`.

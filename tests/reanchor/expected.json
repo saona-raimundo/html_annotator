@@ -1,0 +1,71 @@
+{
+  "fixture": "reanchor",
+  "kind": "reanchor",
+  "source": [
+    "v1.qmd",
+    "v2.qmd"
+  ],
+  "provenance": "Two versions of one document, rendered by Quarto (justfile). Version 2 inserts a sentence before the first quote, changes the word after the second, re-wraps the third by hand, deletes the fourth, and rewrites the opening of the paragraph holding the fifth. Annotations are made on version 1 of a rendering and anchored on version 2 of the same rendering; the outcomes are what the specification's anchoring order says they must be.",
+  "versions": {
+    "before": "v1",
+    "after": "v2"
+  },
+  "quotes": [
+    {
+      "id": "shifted",
+      "from": "the value converges",
+      "to": "O(1",
+      "exact": "the value converges at rate O(1/n)",
+      "after": {
+        "text": "the value converges at rate O(1/n)",
+        "method": "Quote"
+      },
+      "notes": "Every offset moved, so the position is not trusted; the quote and its context are unchanged."
+    },
+    {
+      "id": "suffix-edited",
+      "from": "every alphabet",
+      "to": "at least",
+      "exact": "every alphabet with at least",
+      "after": {
+        "text": "every alphabet with at least",
+        "method": "Quote"
+      },
+      "notes": "The word after it changed, so the suffix no longer agrees; the quote occurs once, and that is enough."
+    },
+    {
+      "id": "rewrapped",
+      "from": "alpha beta",
+      "to": "gamma",
+      "exact": "alpha beta gamma",
+      "after": {
+        "text": "alpha\n  beta gamma",
+        "method": "Whitespace"
+      },
+      "notes": "A line break and an indent where there was a space: found with whitespace runs treated as equal, and the span covers them. The selection starts at \"alpha beta\": \"alpha\" alone first occurs in \"alphabet\"."
+    },
+    {
+      "id": "removed",
+      "from": "This sentence",
+      "to": "removed",
+      "exact": "This sentence is removed",
+      "after": {
+        "unanchored": "NotFound"
+      },
+      "notes": "Gone from version 2: listed under Unanchored, not dropped."
+    },
+    {
+      "id": "repeated",
+      "from": "repeat the same phrase",
+      "occurrence": 2,
+      "to": "phrase",
+      "exact": "repeat the same phrase",
+      "after": {
+        "text": "repeat the same phrase",
+        "occurrence": 2,
+        "method": "Quote"
+      },
+      "notes": "Two occurrences in both versions; the context of the second, which version 2 left alone, still picks it out."
+    }
+  ]
+}

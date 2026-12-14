@@ -1,0 +1,80 @@
+{
+  "fixture": "plain",
+  "kind": "projection",
+  "source": "producers/handwritten.html",
+  "provenance": "Written by hand to exercise every rule of the text projection. The projection below was derived from the HTML parsing rules, not read off the implementation: whitespace between block elements is text in <body>; the newline before </body>, and those after </body> and </html>, are appended to the last Text node of <body>; a newline right after <pre> would be dropped, and there is none; <script>, <style>, <noscript> (parsed as markup, since scripting is off) and <template> are skipped; of <semantics> only the first element is read, while whitespace inside <math> but outside <semantics> is kept.",
+  "projection": {
+    "text": "\nPlain & simple\nEntities: café, 5 km, <tag> and 𝒜 by number.\n\nInline bold, italic and a link run together.\n\n\n\n\n  preformatted\n    text keeps   its spaces\nLinebreak, no space in between.\nfirst itemsecond item\ncell onecell two\nשלום עולם\nPretty-printed MathML: \n  x+1\n ends here.\nMathML without TeX: y.\nRepeated words: the same phrase. Again: the same phrase. Once more: the same phrase.\n\n\n",
+    "formulas": 2,
+    "tex": 1,
+    "display": 0
+  },
+  "headings": [
+    "Plain & simple"
+  ],
+  "quotes": [
+    {
+      "id": "entities",
+      "from": "café",
+      "to": "km",
+      "exact": "café, 5 km",
+      "heading": "Plain & simple",
+      "markdown": "café, 5 km",
+      "notes": "&eacute; and &nbsp; arrive decoded: é is one code point, the space is U+00A0."
+    },
+    {
+      "id": "across-elements",
+      "from": "bold",
+      "to": "link",
+      "exact": "bold, italic and a link",
+      "heading": "Plain & simple",
+      "markdown": "bold, italic and a link"
+    },
+    {
+      "id": "preformatted",
+      "from": "keeps",
+      "to": "spaces",
+      "exact": "keeps   its spaces",
+      "heading": "Plain & simple",
+      "markdown": "keeps its spaces",
+      "notes": "The quote keeps the spaces of <pre>; the export folds them for display."
+    },
+    {
+      "id": "right-to-left",
+      "from": "שלום",
+      "to": "עולם",
+      "exact": "שלום עולם",
+      "heading": "Plain & simple",
+      "markdown": "שלום עולם",
+      "notes": "Logical order is DOM order: nothing to reverse."
+    },
+    {
+      "id": "pretty-printed-math",
+      "from": "MathML: ",
+      "to": "x+",
+      "exact": "MathML: \n  x+1\n",
+      "heading": "Plain & simple",
+      "markdown": "MathML: $x+1$",
+      "notes": "Stops inside the formula, which is taken whole, with the whitespace inside <math> around <semantics>."
+    },
+    {
+      "id": "math-without-tex",
+      "from": "without TeX",
+      "to": "y",
+      "exact": "without TeX: y",
+      "heading": "Plain & simple",
+      "markdown": "without TeX: y",
+      "notes": "No annotation to substitute: the rendered token stays."
+    },
+    {
+      "id": "ambiguous",
+      "from": "the same phrase",
+      "occurrence": 2,
+      "to": "phrase",
+      "exact": "the same phrase",
+      "heading": "Plain & simple",
+      "markdown": "the same phrase",
+      "notes": "Three occurrences; the context makes the second one unique."
+    }
+  ]
+}
