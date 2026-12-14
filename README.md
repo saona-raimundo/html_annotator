@@ -44,7 +44,7 @@ The design is in [Specification and plan.md](Specification%20and%20plan.md).
   Firefox and Chrome against what each document says ([tests/](tests/README.md));
   every file the core writes validated against the W3C's own conformance
   schemas; the export, import, export round trip; and a GitHub Pages deploy.
-- **Phase 6, the stretch goals:**
+- **Phase 6, the stretch goals: done.**
   - *Fuzzy anchoring*: a quote whose text changed a little (a typo fixed, a
     number corrected) is found approximately, at most one edit in ten, and
     only where nothing else is as close; the sidebar says so.

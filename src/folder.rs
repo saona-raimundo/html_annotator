@@ -122,11 +122,11 @@ pub fn rewrite_css(css: &str, mut rewrite: impl FnMut(&str) -> Option<String>) -
         match bytes[i] {
             quote @ (b'"' | b'\'') => {
                 let end = string_end(bytes, i + 1, quote);
-                if importing
-                    && bytes.get(end) == Some(&quote)
-                    && let Some(url) = rewrite(&css[i + 1..end])
-                {
-                    replace(&mut out, i, end + 1, &url, false);
+                // Not a let chain: they came after the core's rust-version.
+                if importing && bytes.get(end) == Some(&quote) {
+                    if let Some(url) = rewrite(&css[i + 1..end]) {
+                        replace(&mut out, i, end + 1, &url, false);
+                    }
                 }
                 importing = false;
                 i = end + 1;
