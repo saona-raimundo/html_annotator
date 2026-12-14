@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+"""The service worker, in a real browser.
+
+Once the app has been opened online, it opens offline. And a new build
+replaces the old one in what the worker keeps, rather than piling up beside
+it, one script and WebAssembly module per deploy.
+
+Usage: python3 tests/offline.py DIST, with GECKODRIVER or CHROMEDRIVER
+naming the driver, as for the wasm-bindgen tests. DIST is a release build;
+`just offline` makes one and runs this. Nothing but Python's standard
+library: the browser is driven over WebDriver's HTTP protocol, and the app
+is served from here with `Cache-Control: no-cache`, so that every visit sees
+the build being served, as a visit after a deploy does once HTTP caches let
+go of the old page.
+"""
+
+import functools
+import http.server
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+
+def free_port():
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+class Fresh(http.server.SimpleHTTPRequestHandler):
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+class Server:
+    """`directory` served at `port` until stopped."""
+
+    def __init__(self, directory, port):
+        handler = functools.partial(Fresh, directory=str(directory))
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def stop(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class Browser:
+    """A headless browser, through its WebDriver."""
+
+    def __init__(self):
+        if os.environ.get("GECKODRIVER"):
+            driver = os.environ["GECKODRIVER"]
+            capabilities = {"moz:firefoxOptions": {"args": ["-headless"]}}
+        elif os.environ.get("CHROMEDRIVER"):
+            driver = os.environ["CHROMEDRIVER"]
+            capabilities = {"goog:chromeOptions": {"args": ["--headless=new"]}}
+        else:
+            sys.exit("Set GECKODRIVER or CHROMEDRIVER to the driver to use.")
+        port = free_port()
+        self.address = f"http://127.0.0.1:{port}"
+        self.process = subprocess.Popen(
+            [driver, f"--port={port}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        )
+        for _ in range(100):
+            try:
+                if self.call("GET", "/status").get("ready"):
+                    break
+            except OSError:
+                pass
+            time.sleep(0.1)
+        session = self.call("POST", "/session", {"capabilities": {"alwaysMatch": capabilities}})
+        self.session = f"/session/{session['sessionId']}"
+
+    def call(self, method, path, body=None):
+        data = None if body is None else json.dumps(body).encode()
+        request = urllib.request.Request(
+            self.address + path,
+            data=data,
+            method=method,
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=120) as response:
+                return json.load(response)["value"]
+        except urllib.error.HTTPError as error:
+            raise Failure(json.load(error)["value"].get("message", str(error))) from None
+
+    def go(self, url):
+        self.call("POST", f"{self.session}/url", {"url": url})
+
+    def run(self, script):
+        """The value an asynchronous `script` passes to its last argument."""
+        return self.call("POST", f"{self.session}/execute/async", {"script": script, "args": []})
+
+    def close(self):
+        try:
+            self.call("DELETE", self.session)
+        finally:
+            self.process.terminate()
+
+
+class Failure(Exception):
+    pass
+
+
+def expect(condition, what):
+    if not condition:
+        raise Failure(what)
+    print(f"ok: {what}")
+
+
+# What the worker keeps, once it controls the page and has kept the shell.
+KEPT = """
+const done = arguments[arguments.length - 1];
+navigator.serviceWorker.ready
+    .then(() => new Promise((resolve) => setTimeout(resolve, 1500)))
+    .then(() => caches.open('html-annotator-1'))
+    .then((cache) => cache.keys())
+    .then((keys) => done({
+        controlled: !!navigator.serviceWorker.controller,
+        kept: keys.map((request) => new URL(request.url).pathname),
+    }))
+    .catch((error) => done({error: String(error)}));
+"""
+
+# Whether the app started: its WebAssembly ran and drew the welcome.
+STARTED = """
+const done = arguments[arguments.length - 1];
+const started = () =>
+    typeof window.wasmBindings === 'object' && !!document.querySelector('.welcome h2');
+let tries = 0;
+(function wait() {
+    if (started() || ++tries > 100) {
+        done(started());
+    } else {
+        setTimeout(wait, 100);
+    }
+})();
+"""
+
+
+def built(dist):
+    """The names of a build's script and WebAssembly."""
+    script = next(dist.glob("html_annotator_app-*.js")).name
+    return script, script.removesuffix(".js") + "_bg.wasm"
+
+
+def rebuilt(dist, into):
+    """`dist` as the next build would be: the same files, but the script
+    and WebAssembly under other names, as trunk names them by their hash."""
+    shutil.copytree(dist, into, dirs_exist_ok=True)
+    script, module = built(into)
+    old = script.removeprefix("html_annotator_app-").removesuffix(".js")
+    new = "0123456789abcdef" if old != "0123456789abcdef" else "fedcba9876543210"
+    (into / script).rename(into / script.replace(old, new))
+    (into / module).rename(into / module.replace(old, new))
+    page = into / "index.html"
+    page.write_text(page.read_text().replace(old, new))
+    return into
+
+
+def main():
+    dist = Path(sys.argv[1]).resolve()
+    script, module = built(dist)
+    port = free_port()
+    app = f"http://127.0.0.1:{port}/"
+    browser = Browser()
+    try:
+        server = Server(dist, port)
+        browser.go(app)
+        found = browser.run(KEPT)
+        expect(found.get("controlled"), "the worker controls the page once it is installed")
+        expect(
+            {"/", "/assets/style.css", f"/{script}", f"/{module}"} <= set(found.get("kept", [])),
+            f"it keeps the page, its stylesheet, {script} and {module}",
+        )
+        server.stop()
+        try:
+            urllib.request.urlopen(app, timeout=3)
+            raise Failure("the server still answers")
+        except urllib.error.URLError:
+            pass
+        browser.go(app)
+        expect(browser.run(STARTED), "with the server gone, the app starts from what was kept")
+
+        with tempfile.TemporaryDirectory() as other:
+            next_build = rebuilt(dist, Path(other))
+            server = Server(next_build, port)
+            browser.go(app)
+            kept = set(browser.run(KEPT).get("kept", []))
+            new_script, new_module = built(next_build)
+            expect(
+                {f"/{new_script}", f"/{new_module}"} <= kept,
+                "after a deploy, it keeps the new build's script and WebAssembly",
+            )
+            expect(
+                not {f"/{script}", f"/{module}"} & kept,
+                "and forgets the old build's",
+            )
+            server.stop()
+    except Failure as failure:
+        print(f"FAILED: {failure}")
+        sys.exit(1)
+    finally:
+        browser.close()
+
+
+if __name__ == "__main__":
+    main()

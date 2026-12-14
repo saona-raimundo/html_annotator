@@ -62,6 +62,8 @@ The design is in [Specification and plan.md](Specification%20and%20plan.md).
   - *Open folder*: a report whose figures, styles and fonts lie beside it,
     as Quarto leaves them without `embed-resources`, opens whole, and is
     annotated as the same document it is when opened alone.
+  - *Offline*: once opened online, the app opens without a network, from
+    what its service worker kept.
 
 ## Layout
 
@@ -98,6 +100,7 @@ cargo test                  # the core
 cargo clippy --all-targets -- -D warnings
 cd app && just serve        # the app, at http://localhost:8080
 cd app && just test         # the browser tests, in Firefox and Chrome
+cd app && just offline      # the service worker, against a release build
 ```
 
 See [app/README.md](app/README.md) for the app.

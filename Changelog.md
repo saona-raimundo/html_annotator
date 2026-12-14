@@ -128,6 +128,11 @@ Also, we try to adhere to the [Conventional Commits specification](https://www.c
     `@import`, are `blob:` URLs of those files (core: `folder`); what was
     read from disk stays what is hashed, annotated and saved. A folder with
     several documents at its top asks which to open.
+  - Offline: a service worker, `sw.js`, keeps the app once it has been
+    opened online, going to the network first so that a deploy shows at
+    once, and dropping old builds' files. `tests/offline.py` checks it over
+    WebDriver against a release build (`just offline`, and CI in Firefox
+    and Chrome).
 - The phase 0 spike in `app/`, with its findings in `app/README.md`. The
   interface replaced it in phase 3.
 - The first fixture family, `tests/quarto`, from phase 0.

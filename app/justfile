@@ -32,6 +32,15 @@ test:
 	GECKODRIVER=geckodriver cargo test --target wasm32-unknown-unknown --test dom --test ui --test fixtures
 	CHROMEDRIVER=chromedriver cargo test --target wasm32-unknown-unknown --test dom --test ui --test fixtures
 
+# The service worker, headless in Firefox: the release build opens offline
+# once opened online, and a new build replaces the old in what it keeps
+#
+# Built into target/offline rather than ../docs, which is what CI publishes.
+# Needs geckodriver, or CHROMEDRIVER=chromedriver for Chrome.
+offline:
+	trunk build --release --public-url ./ --dist target/offline
+	GECKODRIVER="${GECKODRIVER:-geckodriver}" python3 tests/offline.py target/offline
+
 # One browser suite, `dom`, `ui` or `fixtures`, served at http://127.0.0.1:8000 for any
 # browser to run
 #

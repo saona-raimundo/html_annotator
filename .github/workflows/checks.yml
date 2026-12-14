@@ -89,3 +89,14 @@ jobs:
         run: GECKODRIVER="$GECKOWEBDRIVER/geckodriver" cargo test --locked --target wasm32-unknown-unknown --test dom --test ui --test fixtures
       - name: Chrome
         run: CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver" cargo test --locked --target wasm32-unknown-unknown --test dom --test ui --test fixtures
+      # The service worker, against a release build: tests/offline.py opens
+      # the app online, stops serving it and opens it again, then serves a
+      # build under new names and checks the old one is forgotten.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: trunk
+      - name: Offline
+        run: |
+          trunk build --release --public-url ./ --dist target/offline
+          GECKODRIVER="$GECKOWEBDRIVER/geckodriver" python3 tests/offline.py target/offline
+          CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver" python3 tests/offline.py target/offline

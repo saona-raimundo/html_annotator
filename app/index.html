@@ -3,8 +3,9 @@
     <head>
         <!--
             wasm-opt strips and shrinks the module: 608 KB rather than the
-            657 KB of `strip = true`, which also hid the target_features
-            section wasm-bindgen reads (see Cargo.toml). Trunk fetches it.
+            657 KB of `strip = true` in phase 5, and `strip = true` also hid
+            the target_features section wasm-bindgen reads (see Cargo.toml).
+            Trunk fetches it.
         -->
         <link data-trunk rel="rust" data-bin="html_annotator_app" data-wasm-opt="z" />
         <link data-trunk rel="copy-dir" href="./assets/" />
@@ -30,6 +31,17 @@
             href="../tests/quarto/producers/quarto-1.8.27.html"
             data-target-path="samples"
         />
+
+        <!--
+            Offline once opened online: see sw.js. At the root of the output,
+            since a service worker serves no more than the folder it is in.
+        -->
+        <link data-trunk rel="copy-file" href="sw.js" />
+        <script>
+            if ("serviceWorker" in navigator) {
+                navigator.serviceWorker.register("./sw.js");
+            }
+        </script>
     </head>
     <body>
         <noscript>

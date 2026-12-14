@@ -38,6 +38,7 @@ just serve      # http://localhost:8080, reloads on change
 just check      # fmt and clippy, on the wasm target
 just test       # the browser tests, headless in Firefox and Chrome
 just test-here  # the same, served at http://127.0.0.1:8000 for any browser
+just offline    # the service worker, against a release build, in Firefox
 just build      # release bundle into ../docs, as CI will publish it
 ```
 
@@ -78,6 +79,14 @@ the version of wasm-bindgen in `Cargo.lock`, which `just setup` installs.
 browser runs them and shows the result. During development they ran headless
 in Firefox 162 through geckodriver, and in Chrome 159 by loading that address
 with `--headless --dump-dom`; CI runs them headless in Firefox and Chrome.
+
+`tests/offline.py` checks the service worker against a release build, over
+WebDriver and with nothing but Python's standard library: `just offline`
+builds and runs it in Firefox. It opens the app online, stops serving it
+and opens it again, then serves the same build under new names, as the next
+deploy would be, and checks that the old build is forgotten. The browser
+pane of the Claude desktop app refuses to fetch a service worker's script,
+so it cannot be checked there.
 
 ## The DOM layer's decisions
 
@@ -193,6 +202,16 @@ the app's floor rather than the core's.
   original's. What was read from disk stays what is hashed, kept and saved.
   What the copy cannot give: a script's own requests for files at run time,
   such as module imports, and links to the folder's other documents.
+- **Offline by a service worker that goes to the network first.** Online,
+  every request of the app's origin goes to the network, as without a
+  worker, so a deploy or a rebuild shows at once, and the worker keeps
+  every good response. Offline, the kept copy answers. The shell (the page,
+  its script, WebAssembly and stylesheet) is kept on install, read from the
+  page, since trunk names the script and WebAssembly by their hash and the
+  first visit's own requests come before the worker controls the page.
+  Each fresh page drops the script and WebAssembly of builds it no longer
+  loads. Other origins pass untouched and are never kept, and documents
+  never pass through at all: they arrive by `srcdoc` and `blob:` URLs.
 - **Turning page scripts on reloads the document.** A sandbox only applies
   from the frame's next navigation, and Leptos updates the frame in place, so
   the change sets the sandbox and then the frame's `srcdoc` again.
