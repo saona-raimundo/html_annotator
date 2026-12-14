@@ -1,0 +1,61 @@
+---
+title: "Convergence of a toy estimator"
+author: "Fixture for html_annotator"
+date: 2026-10-10
+format:
+  html:
+    embed-resources: true
+    html-math-method: mathml
+---
+
+## 1. Setup
+
+Let $\mathcal{A}$ be a finite alphabet and let $X_1, X_2, \ldots$ be independent
+draws from a distribution $p$ on $\mathcal{A}$. The estimator of interest is the
+empirical frequency
+
+$$
+\hat{p}_n(a) = \frac{1}{n} \sum_{i=1}^{n} \mathbf{1}\{X_i = a\}, \qquad a \in \mathcal{A}.
+$$
+
+## 2. Assumptions
+
+A1. The alphabet $\mathcal{A}$ has $k \ge 2$ letters.
+
+A2. Every letter has positive probability, $\min_a p(a) > 0$.
+
+## 3. Convergence
+
+Under assumption A2, the value converges at rate $O(1/n)$. This follows from the
+bias–variance decomposition, since $\mathbb{E}[\hat{p}_n(a)] = p(a)$ and
+
+$$
+\operatorname{Var}\big(\hat{p}_n(a)\big) = \frac{p(a)\,(1 - p(a))}{n}.
+$$
+
+The value converges at rate $O(1/n)$ in mean square, and the same holds for the
+total variation distance up to a factor of $k$.[^tv]
+
+[^tv]: Summing the per-letter bound over the $k$ letters.
+
+## 4. Notation and characters
+
+Script letters such as 𝒜 and 𝒫 lie outside the Basic Multilingual Plane, as does
+the emoji 🧪. The name Zoë is written here with a combining diaeresis, and the
+family 👩‍👩‍👧 is a single grapheme cluster of five code points.
+
+| Symbol | Meaning |
+|--------|---------|
+| $n$    | sample size |
+| $k$    | alphabet size |
+
+```python
+def frequency(xs, a):
+    return sum(x == a for x in xs) / len(xs)
+```
+
+## 5. Repetition
+
+This paragraph repeats a phrase on purpose: the value converges. Said again,
+the value converges. A quote of "the value converges" alone is ambiguous here,
+and only its context tells the occurrences apart.

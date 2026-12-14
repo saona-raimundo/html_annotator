@@ -1,0 +1,16 @@
+# List available commands by default
+default:
+    @just --list --list-prefix "··· "
+
+# Render source.qmd with the installed Quarto into producers/, named by its version
+#
+# A new Quarto release gets a file of its own beside the old ones rather than
+# replacing them: every rendering must anchor the same annotations, and a
+# change in Quarto's output that breaks that is exactly what the corpus is for.
+render:
+    #!/usr/bin/env sh
+    set -eu
+    version="$(quarto --version)"
+    quarto render source.qmd --to html
+    mkdir -p producers
+    mv source.html "producers/quarto-${version}.html"
