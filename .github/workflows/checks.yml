@@ -1,0 +1,88 @@
+name: checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      # The unit tests on projection strings, and tests/w3c.rs: every example
+      # annotation of the Recommendation must round-trip through the model.
+      - run: cargo test
+
+  # The declared rust-version is a promise; check it holds rather than
+  # discovering otherwise from a bug report.
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: msrv
+        run: echo "version=$(cargo metadata --format-version 1 --no-deps | jq -r '.packages[0].rust_version')" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.msrv.outputs.version }}
+      - run: cargo check --all-targets
+
+  # The app is a consumer of the core, compiled to wasm32. It catches what the
+  # native tests cannot: a core dependency that will not build for the
+  # browser, or a type the app needs that was never made public. Checked on
+  # every PR; built and published once pages.yml exists (phase 5).
+  app:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+      - run: cargo fmt --check
+      - run: cargo clippy --target wasm32-unknown-unknown --all-targets -- -D warnings
+
+  # The DOM layer in real browsers: tests/dom.rs under wasm-bindgen-test,
+  # headless in Firefox and in Chrome. GitHub's Ubuntu image carries both
+  # browsers and their drivers. The runner must be the version of wasm-bindgen
+  # in Cargo.lock, or it refuses the test module.
+  dom:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+      - id: bindgen
+        run: echo "version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@${{ steps.bindgen.outputs.version }}
+      # GECKOWEBDRIVER and CHROMEWEBDRIVER are the image's own variables, so
+      # they are read by the shell: the `env` expression context only holds
+      # what the workflow itself sets.
+      - name: Firefox
+        run: GECKODRIVER="$GECKOWEBDRIVER/geckodriver" cargo test --locked --target wasm32-unknown-unknown --test dom
+      - name: Chrome
+        run: CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver" cargo test --locked --target wasm32-unknown-unknown --test dom
