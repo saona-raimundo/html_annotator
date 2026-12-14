@@ -13,6 +13,8 @@ A new opening sentence moves every offset after it. The estimator is unbiased. U
 
 The bound holds for every alphabet with at least three letters.
 
+We estimate the variance by resampling the letters.
+
 ```{=html}
 <p>Wrapped by hand: alpha
   beta gamma delta.</p>

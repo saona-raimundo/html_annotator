@@ -9,7 +9,9 @@
 //!    surroundings agree with `prefix` and `suffix`, or every occurrence if
 //!    none agree.
 //! 3. Otherwise search again with every whitespace run treated as equal.
-//! 4. Otherwise the target is unanchored.
+//! 4. Otherwise search for the quote approximately: a typo fixed, a number
+//!    corrected. See `by_fuzzy_quote` for how little it tolerates.
+//! 5. Otherwise the target is unanchored.
 //!
 //! Agreement means the text before an occurrence ends with the whole `prefix`
 //! (and likewise after it with `suffix`). In step 2 that is tried first
@@ -22,8 +24,9 @@
 //! Nothing looser than that. A test that accepted a few shared characters
 //! would pick out a single occurrence on weak evidence, and an annotation
 //! confidently attached to the wrong sentence is worse than one flagged as
-//! ambiguous. Fuzzy matching is a stretch goal and would come in as a step of
-//! its own, not by loosening this one.
+//! ambiguous. Approximate matching came in as a step of its own, the fourth,
+//! rather than by loosening this one, and it is held to the same rule: when
+//! it cannot tell two places apart, it finds neither.
 
 use crate::model::{SpecificResource, TextQuoteSelector};
 use crate::projection::{Folded, Projection, Span, fold};
@@ -65,6 +68,8 @@ pub enum Method {
     Quote,
     /// The quote, with whitespace runs treated as equal.
     Whitespace,
+    /// The quote, approximately.
+    Fuzzy,
 }
 
 /// Why a target could not be anchored.
@@ -117,6 +122,12 @@ pub fn anchor(
         return Anchoring::Anchored {
             spans,
             method: Method::Whitespace,
+        };
+    }
+    if let Some(span) = by_fuzzy_quote(projection, quote) {
+        return Anchoring::Anchored {
+            spans: vec![span],
+            method: Method::Fuzzy,
         };
     }
     Anchoring::Unanchored(Unanchored::NotFound)
@@ -221,6 +232,111 @@ fn by_folded_quote(projection: &Projection, quote: &TextQuoteSelector) -> Option
             })
             .collect(),
     )
+}
+
+/// The shortest quote searched for approximately, in code points. Shorter
+/// is a word or two, one edit away from too many other words.
+const FUZZY_SHORTEST: usize = 10;
+
+/// Code points of quote per edit tolerated: one edit in ten.
+const FUZZY_RATE: usize = 10;
+
+/// The largest search tried, in quote × document code points. Each costs a
+/// cell of the table; past this, the answer is too slow to be worth having.
+const FUZZY_CELLS: usize = 50_000_000;
+
+/// Step 4: the quote approximately, as when a collaborator fixes a typo or
+/// corrects a number inside it.
+///
+/// Sellers' algorithm over the folded text, as in step 3: the fewest edits
+/// (characters inserted, deleted or replaced) that turn the quote into some
+/// stretch of the document, for every place the stretch could end. A quote
+/// of fewer than [`FUZZY_SHORTEST`] code points is not searched, and at most
+/// one edit per [`FUZZY_RATE`] is tolerated.
+///
+/// The closest match wins only if no other is as close. If several are,
+/// their context decides, folded as in step 2, and if it does not single one
+/// out, nothing is found: two near misses are no evidence for either.
+fn by_fuzzy_quote(projection: &Projection, quote: &TextQuoteSelector) -> Option<Span> {
+    let (exact, prefix, suffix) = parts(quote);
+    let pattern: Vec<char> = fold(exact).trim().chars().collect();
+    let m = pattern.len();
+    if m < FUZZY_SHORTEST {
+        return None;
+    }
+    let budget = m / FUZZY_RATE;
+    let folded = Folded::of(projection);
+    let text: Vec<char> = folded.projection.as_str().chars().collect();
+    if m.saturating_mul(text.len()) > FUZZY_CELLS {
+        return None;
+    }
+
+    // One column of the table at a time: `cost[i]` is the fewest edits that
+    // turn `pattern[..i]` into text ending at the current position, and
+    // `start[i]` is where that text starts. Ties go to the later start, the
+    // shorter stretch.
+    let mut cost: Vec<usize> = (0..=m).collect();
+    let mut start: Vec<usize> = vec![0; m + 1];
+    let mut found: Vec<(usize, usize, usize)> = Vec::new();
+    for (j, &c) in text.iter().enumerate() {
+        let mut diagonal = (cost[0], start[0]);
+        cost[0] = 0;
+        start[0] = j + 1;
+        for i in 1..=m {
+            let left = (cost[i], start[i]);
+            let up = (cost[i - 1], start[i - 1]);
+            let best = [
+                (diagonal.0 + usize::from(pattern[i - 1] != c), diagonal.1),
+                (left.0 + 1, left.1),
+                (up.0 + 1, up.1),
+            ]
+            .into_iter()
+            .min_by_key(|&(cost, start)| (cost, std::cmp::Reverse(start)))
+            .unwrap_or(left);
+            diagonal = left;
+            (cost[i], start[i]) = best;
+        }
+        if cost[m] <= budget {
+            found.push((cost[m], start[m], j + 1));
+        }
+    }
+
+    // Neighbouring ends describe one place; keep the best of each.
+    let mut places: Vec<(usize, usize, usize)> = Vec::new();
+    for candidate in found {
+        match places.last_mut() {
+            Some(place) if candidate.1 < place.2 => {
+                let closer =
+                    |(cost, start, end): (usize, usize, usize)| (cost, (end - start).abs_diff(m));
+                if closer(candidate) < closer(*place) {
+                    *place = candidate;
+                }
+            }
+            _ => places.push(candidate),
+        }
+    }
+    let best = places.iter().map(|place| place.0).min()?;
+    let closest: Vec<&(usize, usize, usize)> =
+        places.iter().filter(|place| place.0 == best).collect();
+    let chosen = match closest.as_slice() {
+        [only] => *only,
+        several => {
+            let folded_text = folded.projection.as_str();
+            let byte = |cp: usize| folded.projection.byte(cp);
+            let agreeing: Vec<&&(usize, usize, usize)> = several
+                .iter()
+                .filter(|(_, start, end)| {
+                    ends_with_folded(&folded_text[..byte(*start)], prefix)
+                        && starts_with_folded(&folded_text[byte(*end)..], suffix)
+                })
+                .collect();
+            match agreeing.as_slice() {
+                [only] => **only,
+                _ => return None,
+            }
+        }
+    };
+    Some(folded.original(Span::new(chosen.1, chosen.2)))
 }
 
 fn parts(quote: &TextQuoteSelector) -> (&str, &str, &str) {
@@ -493,6 +609,66 @@ mod tests {
         assert!(starts_with_folded("\n there it", " there"));
         assert!(starts_with_folded("anything", "  "));
         assert!(!starts_with_folded("the re", "there"));
+    }
+
+    // ------------------------------------------------------------ 4. fuzzy
+
+    #[test]
+    fn a_fixed_typo_is_found_approximately() {
+        let p = Projection::new("We estimate the variance by resampling.");
+        assert_eq!(
+            anchor(
+                &p,
+                &target("estimate the varaince by", "We ", " resampling"),
+                None
+            ),
+            found(&[(3, 27)], Method::Fuzzy)
+        );
+    }
+
+    #[test]
+    fn approximate_search_also_folds_whitespace() {
+        let p = Projection::new("We estimate the\n    variance by resampling.");
+        assert_eq!(
+            anchor(&p, &target("estimate the varaince by", "", ""), None),
+            // The span covers the line break and indent actually there.
+            found(&[(3, 31)], Method::Fuzzy)
+        );
+    }
+
+    #[test]
+    fn more_than_one_edit_in_ten_is_not_found() {
+        // Four inserted characters in a quote of 29.
+        let p = Projection::new("We say the estimator is unbiased here.");
+        assert_eq!(
+            anchor(&p, &target("the estimator is not unbiased", "", ""), None),
+            Anchoring::Unanchored(Unanchored::NotFound)
+        );
+    }
+
+    #[test]
+    fn a_short_quote_is_not_searched_approximately() {
+        let p = Projection::new("the cut sat on the mat");
+        assert_eq!(
+            anchor(&p, &target("the cat", "", ""), None),
+            Anchoring::Unanchored(Unanchored::NotFound)
+        );
+    }
+
+    #[test]
+    fn two_equally_close_places_are_told_apart_by_context_or_not_at_all() {
+        let p =
+            Projection::new("we estimate the variance today and we estimate the variance tomorrow");
+        // Both places are two edits away; the suffix picks the first.
+        assert_eq!(
+            anchor(&p, &target("estimate the varaince", "we ", " today"), None),
+            found(&[(3, 24)], Method::Fuzzy)
+        );
+        // A suffix neither has: no evidence for either.
+        assert_eq!(
+            anchor(&p, &target("estimate the varaince", "we ", " never"), None),
+            Anchoring::Unanchored(Unanchored::NotFound)
+        );
     }
 
     #[test]

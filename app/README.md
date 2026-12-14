@@ -144,6 +144,10 @@ the app's floor rather than the core's.
 - **Import says what it did**: how many annotations were new, updated or
   already there, and up to three of the items it could not read, by their
   place in the file.
+- **Anchorings are kept between placings.** The sidebar places every
+  annotation again whenever one changes, and an annotation that cannot be
+  found costs an approximate search over the whole document; its anchoring
+  is kept until the document or its target changes.
 - **Turning page scripts on reloads the document.** A sandbox only applies
   from the frame's next navigation, and Leptos updates the frame in place, so
   the change sets the sandbox and then the frame's `srcdoc` again.

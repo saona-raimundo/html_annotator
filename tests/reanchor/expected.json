@@ -5,7 +5,7 @@
     "v1.qmd",
     "v2.qmd"
   ],
-  "provenance": "Two versions of one document, rendered by Quarto (justfile). Version 2 inserts a sentence before the first quote, changes the word after the second, re-wraps the third by hand, deletes the fourth, and rewrites the opening of the paragraph holding the fifth. Annotations are made on version 1 of a rendering and anchored on version 2 of the same rendering; the outcomes are what the specification's anchoring order says they must be.",
+  "provenance": "Two versions of one document, rendered by Quarto (justfile). Version 2 inserts a sentence before the first quote, changes the word after the second, re-wraps the third by hand, deletes the fourth, rewrites the opening of the paragraph holding the fifth, and fixes a typo inside the sixth. Annotations are made on version 1 of a rendering and anchored on version 2 of the same rendering; the outcomes are what the specification's anchoring order says they must be.",
   "versions": {
     "before": "v1",
     "after": "v2"
@@ -66,6 +66,17 @@
         "method": "Quote"
       },
       "notes": "Two occurrences in both versions; the context of the second, which version 2 left alone, still picks it out."
+    },
+    {
+      "id": "typo-fixed",
+      "from": "estimate the varaince",
+      "to": "by",
+      "exact": "estimate the varaince by",
+      "after": {
+        "text": "estimate the variance by",
+        "method": "Fuzzy"
+      },
+      "notes": "The typo inside the quote was fixed: two characters swapped, found approximately."
     }
   ]
 }

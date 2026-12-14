@@ -11,12 +11,13 @@ mod overlays;
 mod settings;
 mod sidebar;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use html_annotator::{
-    Annotation, Identity, Math, Outline, Placed, Projection, Span, Unanchored, ni, place, select,
-    timestamp,
+    Anchoring, Annotation, Identity, Math, Outline, Placed, Projection, Span, Unanchored,
+    anchor_annotation, ni, place_with, select, timestamp,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -80,6 +81,8 @@ pub struct View {
     pub date: Option<String>,
     /// Made on another version of the document, and found by its quote.
     pub other_version: bool,
+    /// Found only approximately: its text has changed since.
+    pub approximate: bool,
 }
 
 impl View {
@@ -100,8 +103,8 @@ impl View {
         View {
             id: annotation.id.clone(),
             unanchored: match placed.anchoring {
-                html_annotator::Anchoring::Unanchored(why) => Some(why),
-                html_annotator::Anchoring::Anchored { .. } => None,
+                Anchoring::Unanchored(why) => Some(why),
+                Anchoring::Anchored { .. } => None,
             },
             heading: placed.heading.map(|heading| {
                 reading
@@ -113,6 +116,13 @@ impl View {
             creator: annotation.creator_name().map(str::to_string),
             date: annotation.last_change().and_then(html_annotator::date),
             other_version: !placed.on_this_document,
+            approximate: matches!(
+                placed.anchoring,
+                Anchoring::Anchored {
+                    method: html_annotator::Method::Fuzzy,
+                    ..
+                }
+            ),
             spans,
         }
     }
@@ -185,14 +195,43 @@ impl Ui {
     fn new() -> Ui {
         let annotations = RwSignal::new(Vec::<Annotation>::new());
         let reading = RwSignal::new(None::<Reading>);
+        // Anchorings kept between placings, for the document they were made
+        // in. Everything is placed again whenever one annotation changes, and
+        // one that cannot be found costs an approximate search over the whole
+        // document each time; its anchoring only changes with the document
+        // or with its target, which together are the key.
+        let anchorings = StoredValue::new((0usize, HashMap::<String, Anchoring>::new()));
         let views = Memo::new(move |_| {
             reading.with(|reading| match reading {
                 None => Vec::new(),
                 Some(r) => annotations.with(|annotations| {
-                    place(annotations, &r.projection, &r.outline, &r.identity)
-                        .iter()
-                        .map(|placed| View::of(placed, r))
-                        .collect()
+                    let document = Arc::as_ptr(&r.projection) as usize;
+                    anchorings.update_value(|(seen, kept)| {
+                        if *seen != document {
+                            *seen = document;
+                            kept.clear();
+                        }
+                    });
+                    place_with(annotations, &r.outline, &r.identity, |annotation| {
+                        let key = format!(
+                            "{}\u{0}{}",
+                            annotation.id,
+                            serde_json::to_string(&annotation.target).unwrap_or_default()
+                        );
+                        if let Some(kept) =
+                            anchorings.with_value(|(_, kept)| kept.get(&key).cloned())
+                        {
+                            return kept;
+                        }
+                        let anchoring = anchor_annotation(annotation, &r.projection, &r.identity);
+                        anchorings.update_value(|(_, kept)| {
+                            kept.insert(key, anchoring.clone());
+                        });
+                        anchoring
+                    })
+                    .iter()
+                    .map(|placed| View::of(placed, r))
+                    .collect()
                 }),
             })
         });

@@ -13,6 +13,8 @@ The estimator is unbiased. Under assumption A2, the value converges at rate $O(1
 
 The bound holds for every alphabet with at least two letters.
 
+We estimate the varaince by resampling the letters.
+
 ```{=html}
 <p>Wrapped by hand: alpha beta gamma delta.</p>
 ```

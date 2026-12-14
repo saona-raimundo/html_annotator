@@ -91,6 +91,14 @@ Also, we try to adhere to the [Conventional Commits specification](https://www.c
   - The export, import, export round trip on every fixture.
   - `pages.yml` publishes the app to GitHub Pages. Release builds are
     stripped by wasm-opt: 608 KB, and no more wasm-bindgen warning.
+- Stretch goals (phase 6):
+  - Fuzzy anchoring, the fourth step of the anchoring order: Sellers'
+    approximate search over the whitespace-folded text, for quotes of ten
+    code points or more, at most one edit in ten; the closest match only if
+    nothing else is as close or its context decides, else unanchored. The
+    interface marks such annotations *found approximately* and keeps
+    anchorings between placings, so the search runs once per document. The
+    `reanchor` fixture gained a typo fixed inside a quote.
 - The phase 0 spike in `app/`, with its findings in `app/README.md`. The
   interface replaced it in phase 3.
 - The first fixture family, `tests/quarto`, from phase 0.

@@ -82,10 +82,26 @@ pub fn place<'a>(
     outline: &Outline,
     identity: &Identity,
 ) -> Vec<Placed<'a>> {
+    place_with(annotations, outline, identity, |annotation| {
+        anchor_annotation(annotation, projection, identity)
+    })
+}
+
+/// [`place`], anchoring each annotation with `anchor`.
+///
+/// For a caller that keeps anchorings between calls: an annotation that is
+/// not found costs an approximate search over the whole document, and the
+/// interface places every annotation again each time one changes.
+pub fn place_with<'a>(
+    annotations: &'a [Annotation],
+    outline: &Outline,
+    identity: &Identity,
+    mut anchor: impl FnMut(&Annotation) -> Anchoring,
+) -> Vec<Placed<'a>> {
     let mut placed: Vec<Placed<'a>> = annotations
         .iter()
         .map(|annotation| {
-            let anchoring = anchor_annotation(annotation, projection, identity);
+            let anchoring = anchor(annotation);
             let heading = anchoring
                 .spans()
                 .first()

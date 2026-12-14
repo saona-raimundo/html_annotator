@@ -110,6 +110,18 @@ fn Entry(view: View) -> impl IntoView {
                 {meta(&view)}
                 {(places > 1)
                     .then(|| view! { <span class="badge">{format!("in {places} places")}</span> })}
+                {view
+                    .approximate
+                    .then(|| {
+                        view! {
+                            <span
+                                class="badge warn"
+                                title="Its text has changed since it was made; this is the closest match."
+                            >
+                                "found approximately"
+                            </span>
+                        }
+                    })}
                 {(view.other_version && anchored)
                     .then(|| {
                         view! {

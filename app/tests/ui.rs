@@ -678,3 +678,27 @@ async fn annotations_are_kept_in_this_browser_for_their_document() {
     assert_eq!(app.count(".sidebar .entry"), 0);
     forget_everything();
 }
+
+#[wasm_bindgen_test]
+async fn an_annotation_whose_text_changed_is_found_approximately() {
+    let app = mount();
+    app.open("toy.html", DOCUMENT).await;
+    let file = serde_json::json!({
+        "id": "urn:uuid:typo",
+        "type": "Annotation",
+        "bodyValue": "Made before the typo was fixed.",
+        "target": {
+            "source": "ni:///sha-256;older",
+            "selector": {"type": "TextQuoteSelector", "exact": "Let the alphebat be finite."}
+        }
+    });
+    import(&app, "older.jsonld", &file.to_string());
+    until("the entry", || app.count(".sidebar .entry") == 1).await;
+    assert_eq!(app.count(".sidebar .entry.unanchored"), 0);
+    let meta = app.text(".sidebar .entry .meta");
+    assert!(meta.contains("found approximately"), "{meta}");
+    assert_eq!(
+        app.text(".sidebar .entry blockquote"),
+        "Let the alphabet be finite."
+    );
+}

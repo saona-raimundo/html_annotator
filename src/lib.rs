@@ -49,7 +49,7 @@ pub mod anchor;
 pub use anchor::{Anchoring, Method, Unanchored, anchor};
 
 pub mod place;
-pub use place::{Identity, Placed, anchor_annotation, place};
+pub use place::{Identity, Placed, anchor_annotation, place, place_with};
 
 pub mod markdown;
 
