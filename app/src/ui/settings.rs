@@ -1,13 +1,17 @@
-//! Who is annotating, and whether the page's scripts may run.
+//! Who is annotating, and how the app treats documents: whether their
+//! scripts run, and whether this browser keeps their annotations.
 //!
-//! Kept in `localStorage`, so they last across visits in this browser and go
+//! Two menus in the bar, apart because they answer two questions: the
+//! person is who you are, a name and an identifier that become each
+//! annotation's `creator`; the gear is everything else. Kept in
+//! `localStorage`, so they last across visits in this browser and go
 //! nowhere else. Every read and write may fail (private windows, storage
 //! turned off), and failing only means the settings are not remembered.
 
 use html_annotator::Agent;
 use leptos::prelude::*;
 
-use super::Ui;
+use super::{Ui, icons};
 
 const NAME: &str = "html-annotator/name";
 const IRI: &str = "html-annotator/iri";
@@ -104,25 +108,33 @@ pub(super) fn remove(key: &str) {
     }
 }
 
+/// Change the settings and keep them.
+fn update(ui: Ui, change: impl Fn(&mut Settings)) {
+    ui.settings.update(|settings| {
+        change(settings);
+        settings.store();
+    });
+}
+
+/// Who you are, behind a person: the name and the identifier that become
+/// the `creator` of what you annotate. Its tooltip says the name.
 #[component]
-pub fn SettingsMenu() -> impl IntoView {
+pub fn IdentityMenu() -> impl IntoView {
     let ui = expect_context::<Ui>();
-    let update = move |change: &dyn Fn(&mut Settings)| {
-        ui.settings.update(|settings| {
-            change(settings);
-            settings.store();
-        });
+    let who = move || {
+        ui.settings.with(|s| {
+            let name = s.name.trim();
+            if name.is_empty() {
+                "Anonymous".to_string()
+            } else {
+                name.to_string()
+            }
+        })
     };
     view! {
-        <details class="settings">
-            <summary>
-                {move || {
-                    ui.settings
-                        .with(|s| {
-                            let name = s.name.trim();
-                            if name.is_empty() { "Anonymous".to_string() } else { name.to_string() }
-                        })
-                }}
+        <details class="menu identity">
+            <summary class="icon-button" aria-label="Who you are" title=who>
+                <icons::Person />
             </summary>
             <div class="panel">
                 <label>
@@ -134,7 +146,7 @@ pub fn SettingsMenu() -> impl IntoView {
                         prop:value=move || ui.settings.with(|s| s.name.clone())
                         on:change=move |ev| {
                             let value = event_target_value(&ev);
-                            update(&move |s| s.name = value.clone());
+                            update(ui, move |s| s.name = value.clone());
                         }
                     />
                 </label>
@@ -148,7 +160,7 @@ pub fn SettingsMenu() -> impl IntoView {
                         prop:value=move || ui.settings.with(|s| s.iri.clone())
                         on:change=move |ev| {
                             let value = event_target_value(&ev);
-                            update(&move |s| s.iri = value.clone());
+                            update(ui, move |s| s.iri = value.clone());
                         }
                     />
                 </label>
@@ -168,6 +180,22 @@ pub fn SettingsMenu() -> impl IntoView {
                             })
                     }}
                 </p>
+            </div>
+        </details>
+    }
+}
+
+/// How the app treats documents, behind a gear: whether their scripts run,
+/// and whether this browser keeps their annotations.
+#[component]
+pub fn SettingsMenu() -> impl IntoView {
+    let ui = expect_context::<Ui>();
+    view! {
+        <details class="menu settings">
+            <summary class="icon-button" aria-label="Settings" title="Settings">
+                <icons::Gear />
+            </summary>
+            <div class="panel">
                 <label class="check">
                     <input
                         type="checkbox"
@@ -175,7 +203,7 @@ pub fn SettingsMenu() -> impl IntoView {
                         prop:checked=move || ui.settings.with(|s| s.run_scripts)
                         on:change=move |ev| {
                             let checked = event_target_checked(&ev);
-                            update(&move |s| s.run_scripts = checked);
+                            update(ui, move |s| s.run_scripts = checked);
                         }
                     />
                     "Run the page's scripts"
@@ -191,7 +219,7 @@ pub fn SettingsMenu() -> impl IntoView {
                         prop:checked=move || ui.settings.with(|s| s.autosave)
                         on:change=move |ev| {
                             let checked = event_target_checked(&ev);
-                            update(&move |s| s.autosave = checked);
+                            update(ui, move |s| s.autosave = checked);
                         }
                     />
                     "Remember annotations in this browser"

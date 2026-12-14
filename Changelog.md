@@ -149,8 +149,7 @@ Also, we try to adhere to the [Conventional Commits specification](https://www.c
     MathML, MathJax 3 saved after it ran.
   - The sidebar is resized by dragging its edge, or with the arrow keys,
     between 240 pixels and what leaves the document 320, and hidden or
-    shown with *Annotations* in the bar, which counts the annotations. Both
-    are kept in this browser.
+    shown from the bar. Both are kept in this browser.
   - The interface tests let the app of the test before finish what it had
     scheduled before they clear what this browser keeps.
   - Where annotations overlap, their highlights show darker, in four
@@ -158,6 +157,12 @@ Also, we try to adhere to the [Conventional Commits specification](https://www.c
     (`coverage`); prose is painted with one highlight per shade, and a
     formula's marks carry their shade, down to the largest MathML elements
     covered alike.
+  - The bar ends in three icons, inline SVG in one style: a panel that
+    hides or shows the sidebar, a gear for the settings (the page's
+    scripts, what this browser keeps), and a person for who you are (name
+    and identifier), which had shared one menu with the settings. A menu
+    closes on a press outside it, the document included, when the focus
+    leaves it, and on Escape.
 - The phase 0 spike in `app/`, with its findings in `app/README.md`. The
   interface replaced it in phase 3.
 - The first fixture family, `tests/quarto`, from phase 0.

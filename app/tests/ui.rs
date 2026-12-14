@@ -392,10 +392,16 @@ async fn the_sidebar_brings_an_annotation_into_focus() {
 #[wasm_bindgen_test]
 async fn the_name_in_settings_becomes_the_creator() {
     let app = mount().await;
-    let input: web_sys::HtmlInputElement = app.find(".settings input[name=name]").unchecked_into();
+    let input: web_sys::HtmlInputElement = app.find(".identity input[name=name]").unchecked_into();
     input.set_value("Renée");
     input.dispatch_event(&event("change")).unwrap();
-    until("the name", || app.text(".settings summary") == "Renée").await;
+    until("the name", || {
+        app.find(".identity summary")
+            .get_attribute("title")
+            .as_deref()
+            == Some("Renée")
+    })
+    .await;
 
     let (window, document) = app.open("toy.html", DOCUMENT).await;
     select_text(&window, &document, "alphabet", "finite");
@@ -971,6 +977,116 @@ async fn an_annotation_inside_another_shows_darker() {
     forget_everything();
 }
 
+// --------------------------------------------------------------- the bar
+
+/// Press the pointer on `target`, as the start of a click.
+fn press_on(target: &web_sys::EventTarget) {
+    let init = web_sys::PointerEventInit::new();
+    init.set_bubbles(true);
+    init.set_pointer_id(1);
+    let event = web_sys::PointerEvent::new_with_event_init_dict("pointerdown", &init).unwrap();
+    target.dispatch_event(&event).unwrap();
+}
+
+fn is_open(app: &Mounted<impl Sized>, menu: &str) -> bool {
+    app.find(&format!("details.{menu}")).has_attribute("open")
+}
+
+/// Open the menu `menu` of the bar, as a click on its icon does.
+fn open_menu(app: &Mounted<impl Sized>, menu: &str) {
+    let summary = app.find(&format!("details.{menu} > summary"));
+    press_on(&summary);
+    summary.unchecked_into::<HtmlElement>().click();
+    assert!(is_open(app, menu), "{menu} did not open");
+}
+
+#[wasm_bindgen_test]
+async fn the_sidebar_the_settings_and_who_you_are_are_icons() {
+    let app = mount().await;
+    // Three icons alone, each named for assistive technology.
+    for (control, label) in [
+        (".sidebar-toggle", "Annotations"),
+        ("details.settings > summary", "Settings"),
+        ("details.identity > summary", "Who you are"),
+    ] {
+        let element = app.find(control);
+        assert_eq!(element.get_attribute("aria-label").as_deref(), Some(label));
+        assert!(
+            element.query_selector("svg.icon").unwrap().is_some(),
+            "{control}"
+        );
+        assert_eq!(
+            element.text_content().unwrap_or_default().trim(),
+            "",
+            "{control}"
+        );
+    }
+    // Who you are, apart from how the app treats documents.
+    let identity = app.find("details.identity .panel");
+    let settings = app.find("details.settings .panel");
+    for field in ["input[name=name]", "input[name=iri]"] {
+        assert!(identity.query_selector(field).unwrap().is_some(), "{field}");
+        assert!(settings.query_selector(field).unwrap().is_none(), "{field}");
+    }
+    for field in ["input[name=scripts]", "input[name=autosave]"] {
+        assert!(settings.query_selector(field).unwrap().is_some(), "{field}");
+        assert!(identity.query_selector(field).unwrap().is_none(), "{field}");
+    }
+    assert!(
+        settings
+            .text_content()
+            .unwrap_or_default()
+            .contains("Forget this document's annotations")
+    );
+    // The sidebar's icon is filled while it shows, and empty once hidden.
+    let fill = || {
+        app.find(".sidebar-toggle .fill")
+            .get_attribute("visibility")
+            .unwrap_or_default()
+    };
+    assert_eq!(fill(), "visible");
+    app.find(".sidebar-toggle")
+        .unchecked_into::<HtmlElement>()
+        .click();
+    until("the empty panel", || fill() == "hidden").await;
+    forget_everything();
+}
+
+#[wasm_bindgen_test]
+async fn a_menu_closes_when_the_reader_goes_elsewhere() {
+    let app = mount().await;
+    let (_, document) = app.open("toy.html", DOCUMENT).await;
+
+    // A press inside it leaves it open.
+    open_menu(&app, "identity");
+    press_on(&app.find("details.identity input[name=name]"));
+    assert!(is_open(&app, "identity"));
+    // A press back in the document closes it, as after typing a name.
+    press_on(&document);
+    assert!(!is_open(&app, "identity"));
+    // Opening another closes the first.
+    open_menu(&app, "settings");
+    open_menu(&app, "identity");
+    assert!(!is_open(&app, "settings"));
+    // A press on the sidebar closes it.
+    press_on(&app.find(".sidebar"));
+    assert!(!is_open(&app, "identity"));
+    // So does Escape, and the focus moving away, as on a keyboard.
+    open_menu(&app, "settings");
+    let init = web_sys::KeyboardEventInit::new();
+    init.set_bubbles(true);
+    init.set_key("Escape");
+    let escape =
+        web_sys::KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &init).unwrap();
+    app.find("main").dispatch_event(&escape).unwrap();
+    assert!(!is_open(&app, "settings"));
+    open_menu(&app, "export");
+    app.find(".sidebar-toggle")
+        .dispatch_event(&event("focusin"))
+        .unwrap();
+    assert!(!is_open(&app, "export"));
+}
+
 // ------------------------------------------------------------- the sidebar
 
 /// How wide the sidebar and the frame beside it are drawn.
@@ -1021,7 +1137,12 @@ async fn the_sidebar_is_hidden_and_shown_again() {
             .as_deref(),
         Some("false")
     );
-    assert_eq!(app.text(".sidebar-toggle .count"), "1");
+    assert_eq!(
+        app.find(".sidebar-toggle")
+            .get_attribute("title")
+            .as_deref(),
+        Some("Show the annotations (1)")
+    );
 
     // Hidden it stays, on the next visit, until shown again.
     drop(app);

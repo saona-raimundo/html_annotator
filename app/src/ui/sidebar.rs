@@ -6,13 +6,13 @@
 //! reader's decision.
 //!
 //! The reader decides how much room it takes: its edge is dragged, or moved
-//! with the arrow keys, and a button in the bar hides it and shows it again.
+//! with the arrow keys, and an icon in the bar hides it and shows it again.
 //! Both are kept in this browser, as the settings are.
 
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
-use super::{Ui, View, settings};
+use super::{Ui, View, icons, settings};
 
 /// How much of a quote an entry shows.
 const EXCERPT: usize = 240;
@@ -152,25 +152,28 @@ pub fn Splitter() -> impl IntoView {
     }
 }
 
-/// Hides the sidebar or shows it again, saying how many annotations it
-/// lists, which is worth knowing while it is hidden.
+/// Hides the sidebar or shows it again: an icon of it, as editors have in
+/// their title bars, filled while it shows. Its tooltip says what a click
+/// does, and while the sidebar is hidden, how many annotations it holds.
 #[component]
 pub fn Toggle() -> impl IntoView {
     let ui = expect_context::<Ui>();
-    let open = move || ui.sidebar.with(|layout| layout.open);
+    let open = Signal::derive(move || ui.sidebar.with(|layout| layout.open));
+    let tip = move || match (open.get(), ui.views.with(Vec::len)) {
+        (true, _) => "Hide the annotations".to_string(),
+        (false, 0) => "Show the annotations".to_string(),
+        (false, count) => format!("Show the annotations ({count})"),
+    };
     view! {
         <button
-            class="sidebar-toggle"
+            class="icon-button sidebar-toggle"
+            aria-label="Annotations"
             aria-controls="sidebar"
-            aria-pressed=move || if open() { "true" } else { "false" }
-            title=move || if open() { "Hide the annotations" } else { "Show the annotations" }
+            aria-pressed=move || if open.get() { "true" } else { "false" }
+            title=tip
             on:click=move |_| ui.toggle_sidebar()
         >
-            "Annotations"
-            {move || {
-                let count = ui.views.with(Vec::len);
-                (count > 0).then(|| view! { <span class="count">{count}</span> })
-            }}
+            <icons::Panel shown=open />
         </button>
     }
 }

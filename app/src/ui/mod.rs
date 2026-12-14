@@ -8,6 +8,7 @@
 
 mod files;
 mod folder;
+mod icons;
 mod overlays;
 mod settings;
 mod sidebar;
@@ -467,6 +468,9 @@ impl Ui {
 
         let ui = *self;
         let listeners = [
+            // A press in the document is outside every menu of the bar,
+            // and the app's own window never hears it.
+            Listener::new(&document, "pointerdown", move |_| close_menus(None)),
             Listener::new(&document, "pointerup", move |event| {
                 let pointer: &web_sys::MouseEvent = event.unchecked_ref();
                 ui.pointer(f64::from(pointer.client_x()), f64::from(pointer.client_y()));
@@ -474,6 +478,7 @@ impl Ui {
             Listener::new(&document, "keyup", move |event| {
                 let key: &web_sys::KeyboardEvent = event.unchecked_ref();
                 if key.key() == "Escape" {
+                    close_menus(None);
                     ui.dismiss();
                 } else {
                     ui.keys();
@@ -818,6 +823,29 @@ pub fn App() -> impl IntoView {
         ui.paint(Layer::Focus, &spans);
     });
 
+    // A menu of the bar closes on a press anywhere outside it, when the
+    // focus moves out of it, and on Escape, as menus do. Presses in the
+    // document are heard in the frame (`Ui::loaded`).
+    let outside = |target: Option<web_sys::EventTarget>| {
+        close_menus(
+            target
+                .as_ref()
+                .and_then(|target| target.dyn_ref::<web_sys::Node>()),
+        );
+    };
+    let pressed = window_event_listener(leptos::ev::pointerdown, move |ev| outside(ev.target()));
+    let focused = window_event_listener(leptos::ev::focusin, move |ev| outside(ev.target()));
+    let escape = window_event_listener(leptos::ev::keydown, |ev| {
+        if ev.key() == "Escape" {
+            close_menus(None);
+        }
+    });
+    on_cleanup(move || {
+        pressed.remove();
+        focused.remove();
+        escape.remove();
+    });
+
     let run_scripts = Memo::new(move |_| ui.settings.with(|s| s.run_scripts));
     // When the setting changes, the open document is shown again under the
     // new sandbox.
@@ -916,8 +944,11 @@ pub fn App() -> impl IntoView {
                 {move || ui.opened.with(|opened| opened.as_ref().map(|o| o.name.clone()))}
             </span>
             <span class="spacer"></span>
-            <sidebar::Toggle />
-            <settings::SettingsMenu />
+            <span class="tools">
+                <sidebar::Toggle />
+                <settings::SettingsMenu />
+                <settings::IdentityMenu />
+            </span>
         </header>
         {move || {
             ui.notice
@@ -1018,6 +1049,24 @@ fn refind(before: &Projection, span: Span, after: &Projection, source: String) -
             .into_iter()
             .min_by_key(|found| found.start.abs_diff(span.start)),
         Anchoring::Unanchored(_) => None,
+    }
+}
+
+/// Close every open menu of the bar but the one holding `inside`.
+fn close_menus(inside: Option<&web_sys::Node>) {
+    let Some(document) = web_sys::window().and_then(|window| window.document()) else {
+        return;
+    };
+    let Ok(open) = document.query_selector_all("details.menu[open]") else {
+        return;
+    };
+    for menu in (0..open.length()).filter_map(|i| open.get(i)) {
+        if inside.is_some_and(|node| menu.contains(Some(node))) {
+            continue;
+        }
+        if let Ok(menu) = menu.dyn_into::<web_sys::Element>() {
+            let _ = menu.remove_attribute("open");
+        }
     }
 }
 

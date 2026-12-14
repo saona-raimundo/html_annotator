@@ -138,6 +138,52 @@ button.danger {
 	flex: 1;
 }
 
+/* The sidebar's toggle, the settings and who you are: icons alone, side by
+   side, square and borderless until pointed at or open. */
+.bar .tools {
+	display: flex;
+	gap: 0.25rem;
+}
+
+.icon-button,
+details.menu > summary.icon-button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 2rem;
+	height: 2rem;
+	padding: 0;
+	color: var(--fg);
+	background: transparent;
+	border: 1px solid transparent;
+	border-radius: 0.35rem;
+}
+
+.icon-button:hover,
+.icon-button:focus-visible,
+details[open] > summary.icon-button {
+	background: var(--surface);
+	border-color: var(--line);
+	outline: none;
+}
+
+/* One style for every icon (icons.rs): outlined in the text's colour. */
+.icon {
+	width: 1.25rem;
+	height: 1.25rem;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.5;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+
+.icon .fill {
+	fill: currentColor;
+	stroke: none;
+	opacity: 0.35;
+}
+
 .notice {
 	margin: 0;
 	padding: 0.4rem 1rem;
@@ -146,12 +192,10 @@ button.danger {
 	color: var(--warn);
 }
 
-details.settings,
 details.menu {
 	position: relative;
 }
 
-details.settings > summary,
 details.menu > summary {
 	cursor: pointer;
 	list-style: none;
@@ -161,7 +205,6 @@ details.menu > summary {
 	background: var(--surface);
 }
 
-details.settings > summary::-webkit-details-marker,
 details.menu > summary::-webkit-details-marker {
 	display: none;
 }
@@ -455,18 +498,6 @@ main.resizing {
 /* While the edge is dragged, the pointer is the app's, even over the frame. */
 main.resizing iframe {
 	pointer-events: none;
-}
-
-.sidebar-toggle[aria-pressed="true"] {
-	border-color: var(--accent);
-}
-
-.sidebar-toggle .count {
-	margin-left: 0.4rem;
-	padding: 0 0.4rem;
-	border-radius: 1rem;
-	background: var(--line);
-	font-size: 0.8em;
 }
 
 @media (max-width: 720px) {

@@ -1,0 +1,58 @@
+//! The icons of the bar's controls, drawn here as SVG in one style: 20
+//! units square, outlined in the colour of the text with a stroke of 1.5,
+//! rounded at the ends and corners (`.icon` in the stylesheet). They are
+//! hidden from assistive technology, which reads the label of the control
+//! instead.
+
+use leptos::prelude::*;
+
+/// An eight-toothed gear around its axle, centred in the square.
+const GEAR: &str = "M8.42 4.11L8.71 1.85A8.25 8.25 0 0 1 11.29 1.85L11.58 4.11\
+A6.1 6.1 0 0 1 13.05 4.72L14.85 3.33A8.25 8.25 0 0 1 16.67 5.15L15.28 6.95\
+A6.1 6.1 0 0 1 15.89 8.42L18.15 8.71A8.25 8.25 0 0 1 18.15 11.29L15.89 11.58\
+A6.1 6.1 0 0 1 15.28 13.05L16.67 14.85A8.25 8.25 0 0 1 14.85 16.67L13.05 15.28\
+A6.1 6.1 0 0 1 11.58 15.89L11.29 18.15A8.25 8.25 0 0 1 8.71 18.15L8.42 15.89\
+A6.1 6.1 0 0 1 6.95 15.28L5.15 16.67A8.25 8.25 0 0 1 3.33 14.85L4.72 13.05\
+A6.1 6.1 0 0 1 4.11 11.58L1.85 11.29A8.25 8.25 0 0 1 1.85 8.71L4.11 8.42\
+A6.1 6.1 0 0 1 4.72 6.95L3.33 5.15A8.25 8.25 0 0 1 5.15 3.33L6.95 4.72\
+A6.1 6.1 0 0 1 8.42 4.11Z";
+
+/// The sidebar: a window with a panel along its right edge, filled while
+/// the sidebar shows, as editors draw their side bars. On the right, where
+/// the sidebar is.
+#[component]
+pub fn Panel(#[prop(into)] shown: Signal<bool>) -> impl IntoView {
+    view! {
+        <svg class="icon" viewBox="0 0 20 20" aria-hidden="true">
+            <path
+                class="fill"
+                d="M12.25 3.75h2.75a2.25 2.25 0 0 1 2.25 2.25v8a2.25 2.25 0 0 1 -2.25 2.25h-2.75z"
+                visibility=move || if shown.get() { "visible" } else { "hidden" }
+            />
+            <rect x="2.75" y="3.75" width="14.5" height="12.5" rx="2.25" />
+            <path d="M12.25 3.75v12.5" />
+        </svg>
+    }
+}
+
+/// The settings: a gear.
+#[component]
+pub fn Gear() -> impl IntoView {
+    view! {
+        <svg class="icon" viewBox="0 0 20 20" aria-hidden="true">
+            <path d=GEAR />
+            <circle cx="10" cy="10" r="2.5" />
+        </svg>
+    }
+}
+
+/// Who annotates: a person, head and shoulders.
+#[component]
+pub fn Person() -> impl IntoView {
+    view! {
+        <svg class="icon" viewBox="0 0 20 20" aria-hidden="true">
+            <circle cx="10" cy="6.75" r="3.25" />
+            <path d="M3.75 17.25c0-3.5 2.8-6 6.25-6s6.25 2.5 6.25 6" />
+        </svg>
+    }
+}

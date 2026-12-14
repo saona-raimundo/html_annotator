@@ -71,7 +71,10 @@ The design is in [Specification and plan.md](Specification%20and%20plan.md).
   - Part of a MathML formula can be quoted, the summand of a sum say, and
     the Markdown export writes it as TeX made from the formula's MathML.
   - The sidebar is resized by dragging its edge, and hidden or shown with
-    *Annotations* in the bar.
+    the panel icon in the bar.
+  - The bar ends in three icons: the sidebar, the settings behind a gear,
+    and who you are behind a person. A menu closes when you click
+    elsewhere, the document included.
   - Where annotations overlap, their highlights show darker: a word
     annotated inside an annotated paragraph, or a summand inside an
     annotated formula, can be seen.

@@ -15,7 +15,7 @@ page.
   nearest heading, with the quote and the comment. Clicking one brings it
   into view and puts it in focus; an annotation whose text is gone is listed
   under *Unanchored* rather than dropped (F4). Drag its edge to make it
-  wider or narrower, and hide or show it with *Annotations* in the bar.
+  wider or narrower, and hide or show it with the panel icon in the bar.
 - **Export** the annotations as a W3C `AnnotationCollection` (`.jsonld`,
   F5) or as Markdown, with formulas as TeX, to download or copy (F6).
 - **Import** a `.jsonld` file, a collaborator's say: its annotations are
@@ -26,9 +26,12 @@ page.
 - **Kept in this browser**: each document's annotations are remembered by
   the hash of the file, and come back when the same file is opened again.
   It can be turned off, or forgotten for one document, in the settings.
-- **Settings**: your name, which becomes the annotations' `creator`, an
-  optional IRI such as an ORCID iD, and whether the page's scripts may run
-  (off by default; for trusted files only).
+- **Who you are**, behind the person at the right of the bar: your name,
+  which becomes the annotations' `creator`, and an optional IRI such as an
+  ORCID iD.
+- **Settings**, behind the gear: whether the page's scripts may run (off by
+  default; for trusted files only), and whether this browser remembers the
+  annotations, or forgets a document's.
 
 The findings of phase 0 are at the end.
 
@@ -61,7 +64,8 @@ just build      # release bundle into ../docs, as CI will publish it
   annotations themselves, and what is derived from them through the core's
   `place`. `overlays.rs` is the menu, the popover and the editor;
   `sidebar.rs` the list; `files.rs` export, import and what this browser
-  keeps; `settings.rs` the reader's name, the sandbox and the autosave.
+  keeps; `settings.rs` the bar's two menus, who you are and the settings;
+  `icons.rs` the bar's icons.
 - `src/main.rs`: starts the interface.
 - `tests/dom.rs`: the DOM layer in a real browser, under wasm-bindgen-test.
 - `tests/ui.rs`: the interface, mounted whole and driven as a reader would:
@@ -204,6 +208,21 @@ the app's floor rather than the core's.
   `crypto.randomUUID`, which browsers only offer on secure origins: served
   over plain HTTP from another machine, the app could otherwise make no
   annotation.
+- **The bar ends in three icons, one question each.** Until the first
+  review, the reader's name was the label of a button that also opened
+  every setting, and a labelled button toggled the sidebar: who you are and
+  how the app works were mixed in one menu. Now each has its own icon, as
+  editors have them: a panel for the sidebar, filled while it shows; a gear
+  for how the app treats documents, its scripts and what this browser
+  keeps; and a person for who you are, name and identifier, its tooltip
+  saying the name. The icons are inline SVG in one style (`icons.rs`): 20
+  units square, outlined in the text's colour, rounded at the ends. Each
+  control is named for assistive technology by its label, not its picture.
+- **A menu closes when the reader goes elsewhere**: on a press anywhere
+  outside it, in the bar, the sidebar or the document, when the focus moves
+  out of it, and on Escape. A press in the document is heard in the frame,
+  since the app's own window never hears it: a name typed in the menu is
+  kept, and the menu put away, by clicking back in the text.
 - **An ORCID iD typed bare becomes `https://orcid.org/…`**, and anything
   else must parse as an absolute IRI; otherwise the id made for this browser
   is used, and the settings say so.
@@ -234,9 +253,9 @@ the app's floor rather than the core's.
   separator to drag, or to move with the arrow keys, between 240 pixels and
   what leaves the document 320; the stylesheet holds the same limits when
   the window narrows, and below 720 pixels the sidebar goes under the
-  document at full width. *Annotations* in the bar hides it and shows it
-  again, with the number of annotations. Both are kept in this browser, as
-  the settings are. While the edge is dragged the pointer is captured and
+  document at full width. The panel icon in the bar hides it and shows it
+  again, its tooltip counting the annotations while it is hidden. Both are
+  kept in this browser, as the settings are. While the edge is dragged the pointer is captured and
   the frame ignores it, which would otherwise take the moves over it.
 - **A folder's document is shown as a copy, and annotated as itself.**
   A frame cannot reach the files beside a document on disk, so the copy it
