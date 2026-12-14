@@ -1,1 +1,64 @@
 # html_annotator
+
+*Working name.* Annotate HTML documents the way you annotate PDFs: open a
+local HTML file (a compiled Quarto report from a collaborator, say), highlight
+passages, attach comments, and export them, either as a standard W3C Web
+Annotation file or as a Markdown list. Nothing leaves the browser: no server,
+no account, no network requests.
+
+The HTML sibling of
+[pdf_annotation_extractor](https://github.com/saona-raimundo/pdf_annotation_extractor).
+That tool extracts annotations someone already made in a PDF; this one makes
+them on HTML and extracts them in the same spirit.
+
+The design is in [Specification and plan.md](Specification%20and%20plan.md).
+
+## Status
+
+- **Phase 0, the spike: done.** The four checks it gates the DOM layer on, and
+  what else turned up, are in [app/README.md](app/README.md#phase-0-findings).
+  In short: the sandboxed iframe works as planned, and formulas are
+  highlighted by styling the whole `<math>` element, because neither Chromium
+  nor Firefox paints `::highlight()` on stretchy MathML operators correctly.
+- **Phase 1, the core crate: done.** The W3C model types, selectors, anchoring,
+  import and export, merging by id, `ni:` hashing. Every example annotation of
+  the Recommendation round-trips through the model unchanged.
+- **Phase 2, the DOM layer: done.** `app/src/dom.rs`: the projection read
+  from the frame with its formulas, conversion between DOM ranges and spans,
+  selections widened to whole formulas and grapheme clusters, highlights with
+  the math fallback, hit-testing, scrolling. 24 tests in `app/tests/dom.rs`
+  pass in Chromium and Firefox; its decisions are in
+  [app/README.md](app/README.md#the-dom-layers-decisions).
+- Next: phase 3, the interface.
+
+## Layout
+
+- `src/`: the core crate. Pure Rust with no web dependencies, tested natively:
+  - `model.rs`: the W3C types, which are also the file format. What the tool
+    does not use is kept as it arrived, so another tool's annotations survive
+    a round trip.
+  - `projection.rs`: the document text, indexed by code point, with grapheme
+    snapping and whitespace folding.
+  - `select.rs` and `anchor.rs`: a span to selectors, and selectors back to
+    spans, in the specification's anchoring order.
+  - `collection.rs`, `merge.rs`, `ni.rs`, `time.rs`: export and import,
+    merging by `id`, `ni:///sha-256;` IRIs, timestamps.
+- `app/`: the web app (Leptos and trunk), a crate and workspace of its own.
+  `src/dom.rs` is the DOM layer, tested in real browsers by `tests/dom.rs`.
+- `tests/w3c/`: the Recommendation's example annotations, checked by
+  `tests/w3c.rs`.
+- `tests/quarto/`: the first fixture family, a Quarto document with MathML and
+  its rendering.
+- `escalations/`: upstream bugs found along the way, each with a minimal
+  reproduction.
+
+## Development
+
+```sh
+cargo test                  # the core
+cargo clippy --all-targets -- -D warnings
+cd app && just serve        # the app, at http://localhost:8080
+cd app && just test         # the DOM layer, in Firefox and Chrome
+```
+
+See [app/README.md](app/README.md) for the app.

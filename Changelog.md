@@ -8,3 +8,45 @@ Also, we try to adhere to the [Conventional Commits specification](https://www.c
 
 ## Unreleased
 
+- The core crate (phase 1). Pure Rust, `#![forbid(unsafe_code)]`, five
+  dependencies, tested natively:
+  - The W3C Web Annotation model as serde types, which are also the file
+    format. Every example annotation of the Recommendation, and its example
+    collection, round-trips unchanged.
+  - A text projection indexed by code point, with grapheme snapping and
+    whitespace folding.
+  - Selector creation: a `TextQuoteSelector` whose prefix and suffix start at
+    32 code points and grow until the quote is unique, up to 256, and a
+    `TextPositionSelector` beside it.
+  - Anchoring in the specification's order: a `TimeState` that matches lets
+    the position decide, then the quote with its context, then the quote with
+    whitespace folded. Context agreement is tried exactly and then with
+    whitespace folded before every occurrence is kept.
+  - Export as an `AnnotationCollection`, and import of a single annotation, an
+    array, a collection or a page, which reports what it cannot read rather
+    than failing.
+  - Merging by `id`, the later change winning.
+  - RFC 6920 `ni:///sha-256;` IRIs for documents without a URL.
+  - Span operations for atomic formulas: widening a span so that no formula
+    is cut, and splitting one around them.
+- The DOM layer (phase 2), `app/src/dom.rs`:
+  - The projection read from the frame without recursion, with every
+    formula's span, TeX and display mode.
+  - Conversion between DOM ranges and projection spans, UTF-16 code units to
+    code points and back.
+  - The frame's selection, widened to whole formulas and grapheme clusters.
+  - Highlights on two layers, annotations and focus. A formula a highlight
+    touches is marked whole with an attribute instead, since browsers do not
+    paint `::highlight()` on its stretchy operators.
+  - Hit-testing a point to a character or a whole formula, and scrolling a
+    span into view.
+  - Listeners that come off with their document, and the canonical URL as
+    `target.source` when the document declares an absolute one.
+  - `app/tests/dom.rs`: 24 tests under wasm-bindgen-test, run in Chromium 152
+    and Firefox 162, and a CI job for Firefox and Chrome.
+- The phase 0 spike in `app/`, and its findings in `app/README.md`. It now
+  runs on the DOM layer, with click-to-focus.
+- A first fixture family, `tests/quarto`: a Quarto document with MathML,
+  rendered by Quarto 1.8.27.
+- An escalation, `escalations/mathml-highlight`: neither Chromium nor Firefox
+  styles stretchy MathML operators with `::highlight()`.
