@@ -546,3 +546,45 @@ async fn a_span_measures_one_box_per_line() {
     // A collapsed span still has a place.
     assert_eq!(page.rects(&f.document, Span::new(2, 2)).len(), 1);
 }
+
+#[wasm_bindgen_test]
+async fn the_fixture_s_quote_exports_with_its_tex() {
+    // The whole chain on a real Quarto file: select, anchor, place, render.
+    let f = Fixture::document(QUARTO).await;
+    let page = f.page();
+    let text = page.projection.as_str();
+    let start = text[..text.find("the value converges at rate").unwrap()]
+        .chars()
+        .count();
+    let end = start + "the value converges at rate O(1".chars().count();
+    f.select(&page.range_of(&f.document, Span::new(start, end)).unwrap());
+    let span = page.selection(&f.window, &f.document).unwrap();
+    let target = select(&page.projection, span)
+        .unwrap()
+        .into_target("ni:///sha-256;fixture".to_string(), None);
+    let annotations = [html_annotator::Annotation::new(
+        "urn:uuid:1".to_string(),
+        "2026-10-11T14:02:11Z".to_string(),
+        None,
+        target,
+        "Is this bound tight?",
+    )];
+    let outline = page.outline();
+    let identity = html_annotator::Identity {
+        iris: vec!["ni:///sha-256;fixture".to_string()],
+        modified: None,
+    };
+    let placed = html_annotator::place(&annotations, &page.projection, &outline, &identity);
+    let markdown = html_annotator::markdown::render(
+        &placed,
+        &page.projection,
+        &outline,
+        "Convergence of a toy estimator",
+        "2026-10-11",
+    );
+    assert!(markdown.contains("\n## 3. Convergence\n"), "{markdown}");
+    assert!(
+        markdown.contains("\n> the value converges at rate $O(1/n)$\n"),
+        "{markdown}"
+    );
+}

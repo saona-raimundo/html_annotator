@@ -60,6 +60,17 @@ Also, we try to adhere to the [Conventional Commits specification](https://www.c
 - The core gained `Outline` (headings and formulas, quotes written with
   formulas as TeX), `place` (annotations anchored and in reading order) and
   `date`.
+- Import and export (phase 4):
+  - `markdown::render` in the core: annotations under their nearest
+    heading, quotes as blockquotes with formulas as TeX read from the
+    document, comments with creator and date, the unanchored last with
+    their `exact`. It reproduces the specification's example byte for byte.
+  - In the app: export as `.jsonld` (F5) and Markdown, downloaded or copied
+    (F6); import merged by id and anchored again, reporting what was new,
+    updated or already there and what could not be read (F7).
+  - Each document's annotations kept in this browser by its hash, restored
+    when the same file is opened again; can be turned off, or forgotten for
+    one document.
 - The phase 0 spike in `app/`, with its findings in `app/README.md`. The
   interface replaced it in phase 3.
 - A first fixture family, `tests/quarto`: a Quarto document with MathML,

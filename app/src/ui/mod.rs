@@ -6,6 +6,7 @@
 //! and from what the DOM layer read out of the frame. Nothing here touches the
 //! document except through [`crate::dom`].
 
+mod files;
 mod overlays;
 mod settings;
 mod sidebar;
@@ -174,6 +175,9 @@ pub struct Ui {
     /// press.
     pub confirming: RwSignal<Option<String>>,
     pub notice: RwSignal<Option<String>>,
+    /// The hash of the document whose kept annotations were brought back,
+    /// so that they are brought back once and only then kept again.
+    restored: RwSignal<Option<String>>,
     frame: StoredValue<Option<Frame>, LocalStorage>,
 }
 
@@ -205,6 +209,7 @@ impl Ui {
             flashes: StoredValue::new(0),
             confirming: RwSignal::new(None),
             notice: RwSignal::new(None),
+            restored: RwSignal::new(None),
             frame: StoredValue::new_local(None),
         }
     }
@@ -269,6 +274,7 @@ impl Ui {
         self.overlay.set(Overlay::None);
         self.frame.set_value(None);
         self.reading.set(None);
+        self.restored.set(None);
         self.annotations.set(Vec::new());
         self.opened.set(Some(Opened {
             name,
@@ -367,6 +373,7 @@ impl Ui {
             _listeners: listeners,
         }));
         self.reading.set(Some(reading));
+        self.restore(&opened.hash);
     }
 
     /// The title the document gives itself, for exports.
@@ -574,6 +581,23 @@ pub fn App() -> impl IntoView {
             .with(|views| views.iter().flat_map(|view| view.spans.clone()).collect());
         ui.paint(Layer::Annotations, &spans);
     });
+    // Kept in this browser as they change, once what it kept before for
+    // this document has been brought back.
+    Effect::new(move |_| {
+        let hash = ui
+            .opened
+            .with(|opened| opened.as_ref().map(|o| o.hash.clone()));
+        let restored = ui.restored.get();
+        let autosave = ui.settings.with(|s| s.autosave);
+        ui.annotations.with(|annotations| {
+            if let Some(hash) = hash
+                && autosave
+                && restored.as_deref() == Some(hash.as_str())
+            {
+                ui.keep(&hash, annotations);
+            }
+        });
+    });
     // In focus: what the popover lists, and what was just picked.
     Effect::new(move |_| {
         let mut spans = ui.flash.get();
@@ -609,6 +633,13 @@ pub fn App() -> impl IntoView {
         // Picking the same file again must still be a change.
         input.set_value("");
     };
+    let import_input = move |ev: leptos::ev::Event| {
+        let input: web_sys::HtmlInputElement = event_target(&ev);
+        if let Some(file) = input.files().and_then(|files| files.get(0)) {
+            ui.import_file(file);
+        }
+        input.set_value("");
+    };
 
     view! {
         <header class="bar">
@@ -623,6 +654,34 @@ pub fn App() -> impl IntoView {
                 />
             </label>
             <button on:click=move |_| ui.open_sample()>"Sample"</button>
+            <label class="button" class:disabled=move || ui.reading.with(Option::is_none)>
+                "Import…"
+                <input
+                    type="file"
+                    name="import"
+                    class="hidden"
+                    accept=".jsonld,.json,application/ld+json,application/json"
+                    prop:disabled=move || ui.reading.with(Option::is_none)
+                    on:change=import_input
+                />
+            </label>
+            <details class="menu export" class:disabled=move || ui.reading.with(Option::is_none)>
+                <summary>"Export"</summary>
+                <div class="panel">
+                    <button on:click=move |ev| {
+                        close_menu(&ev);
+                        ui.download_jsonld();
+                    }>"W3C annotations (.jsonld)"</button>
+                    <button on:click=move |ev| {
+                        close_menu(&ev);
+                        ui.download_markdown();
+                    }>"Markdown (.md)"</button>
+                    <button on:click=move |ev| {
+                        close_menu(&ev);
+                        ui.copy_markdown();
+                    }>"Copy Markdown"</button>
+                </div>
+            </details>
             <span class="document">
                 {move || ui.opened.with(|opened| opened.as_ref().map(|o| o.name.clone()))}
             </span>
@@ -701,6 +760,17 @@ fn Welcome() -> impl IntoView {
                 <button on:click=move |_| ui.open_sample()>"Open the sample"</button>
             </p>
         </div>
+    }
+}
+
+/// Close the `<details>` menu a click came from.
+fn close_menu(ev: &leptos::ev::MouseEvent) {
+    if let Some(details) = ev
+        .target()
+        .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+        .and_then(|element| element.closest("details").ok().flatten())
+    {
+        let _ = details.remove_attribute("open");
     }
 }
 

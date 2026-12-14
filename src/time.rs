@@ -72,7 +72,10 @@ mod tests {
     fn dates_are_utc() {
         assert_eq!(date("2026-10-11T23:30:00Z").as_deref(), Some("2026-10-11"));
         // Half past midnight in Paris is still the day before in UTC.
-        assert_eq!(date("2026-10-12T00:30:00+02:00").as_deref(), Some("2026-10-11"));
+        assert_eq!(
+            date("2026-10-12T00:30:00+02:00").as_deref(),
+            Some("2026-10-11")
+        );
         assert_eq!(date("not a date"), None);
     }
 

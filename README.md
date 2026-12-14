@@ -34,7 +34,12 @@ The design is in [Specification and plan.md](Specification%20and%20plan.md).
   sidebar in document order with an *Unanchored* group (F4); a name and IRI
   for `creator`, and an opt-in for page scripts. `app/tests/ui.rs` drives it
   whole in Firefox and Chrome.
-- Next: phase 4, import and export.
+- **Phase 4, import and export: done.** The W3C `AnnotationCollection`
+  export (F5), the Markdown export with formulas as TeX, to download or copy
+  (F6), and import merged by id with a report of what could not be read
+  (F7); each document's annotations are also kept in this browser, by its
+  hash.
+- Next: phase 5, the fixture corpus, schema validation and the deploy.
 
 ## Layout
 
@@ -50,6 +55,7 @@ The design is in [Specification and plan.md](Specification%20and%20plan.md).
     anchored, in reading order, under its heading.
   - `collection.rs`, `merge.rs`, `ni.rs`, `time.rs`: export and import,
     merging by `id`, `ni:///sha-256;` IRIs, timestamps.
+  - `markdown.rs`: the human-readable export.
 - `app/`: the web app (Leptos and trunk), a crate and workspace of its own.
   `src/dom.rs` is the DOM layer and `src/ui/` the interface, tested in real
   browsers by `tests/dom.rs` and `tests/ui.rs`.

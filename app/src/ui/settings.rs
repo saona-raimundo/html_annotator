@@ -13,6 +13,7 @@ const NAME: &str = "html-annotator/name";
 const IRI: &str = "html-annotator/iri";
 const ID: &str = "html-annotator/id";
 const SCRIPTS: &str = "html-annotator/run-scripts";
+const AUTOSAVE: &str = "html-annotator/autosave";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
@@ -26,6 +27,10 @@ pub struct Settings {
     /// Let the page's scripts run, for tabsets and the like. Off by default:
     /// with scripts on, the page can reach this app.
     pub run_scripts: bool,
+    /// Keep each document's annotations in this browser, by the hash of the
+    /// document. On by default: losing an afternoon's comments to a closed
+    /// tab is the worse surprise.
+    pub autosave: bool,
 }
 
 impl Settings {
@@ -35,6 +40,7 @@ impl Settings {
             iri: read(IRI).unwrap_or_default(),
             uuid: read(ID).unwrap_or_default(),
             run_scripts: read(SCRIPTS).as_deref() == Some("true"),
+            autosave: read(AUTOSAVE).as_deref() != Some("false"),
         };
         if settings.uuid.is_empty() {
             settings.uuid = super::uuid();
@@ -47,6 +53,7 @@ impl Settings {
         write(NAME, &self.name);
         write(IRI, &self.iri);
         write(SCRIPTS, if self.run_scripts { "true" } else { "false" });
+        write(AUTOSAVE, if self.autosave { "true" } else { "false" });
     }
 
     /// The `creator` of what is annotated now, or `None` without a name.
@@ -81,13 +88,19 @@ fn storage() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok()?
 }
 
-fn read(key: &str) -> Option<String> {
+pub(super) fn read(key: &str) -> Option<String> {
     storage()?.get_item(key).ok()?
 }
 
-fn write(key: &str, value: &str) {
+pub(super) fn write(key: &str, value: &str) {
     if let Some(storage) = storage() {
         let _ = storage.set_item(key, value);
+    }
+}
+
+pub(super) fn remove(key: &str) {
+    if let Some(storage) = storage() {
+        let _ = storage.remove_item(key);
     }
 }
 
@@ -171,6 +184,22 @@ pub fn SettingsMenu() -> impl IntoView {
                     "For tabsets and other interactive parts. Only for files you trust: "
                     "with scripts on, the page can reach this app."
                 </p>
+                <label class="check">
+                    <input
+                        type="checkbox"
+                        name="autosave"
+                        prop:checked=move || ui.settings.with(|s| s.autosave)
+                        on:change=move |ev| {
+                            let checked = event_target_checked(&ev);
+                            update(&move |s| s.autosave = checked);
+                        }
+                    />
+                    "Remember annotations in this browser"
+                </label>
+                <p class="hint">
+                    "Kept for each document, in this browser only. Export to keep or share them."
+                </p>
+                <button on:click=move |_| ui.forget()>"Forget this document's annotations"</button>
             </div>
         </details>
     }

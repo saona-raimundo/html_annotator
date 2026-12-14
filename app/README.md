@@ -14,6 +14,14 @@ page.
   nearest heading, with the quote and the comment. Clicking one brings it
   into view and puts it in focus; an annotation whose text is gone is listed
   under *Unanchored* rather than dropped (F4).
+- **Export** the annotations as a W3C `AnnotationCollection` (`.jsonld`,
+  F5) or as Markdown, with formulas as TeX, to download or copy (F6).
+- **Import** a `.jsonld` file, a collaborator's say: its annotations are
+  merged with yours by id, anchored again, and what could not be read is
+  reported (F7).
+- **Kept in this browser**: each document's annotations are remembered by
+  the hash of the file, and come back when the same file is opened again.
+  It can be turned off, or forgotten for one document, in the settings.
 - **Settings**: your name, which becomes the annotations' `creator`, an
   optional IRI such as an ORCID iD, and whether the page's scripts may run
   (off by default; for trusted files only).
@@ -46,7 +54,8 @@ just build      # release bundle into ../docs, as CI will publish it
 - `src/ui/`: the interface, in Leptos. `mod.rs` holds the state: the W3C
   annotations themselves, and what is derived from them through the core's
   `place`. `overlays.rs` is the menu, the popover and the editor;
-  `sidebar.rs` the list; `settings.rs` the reader's name and the sandbox.
+  `sidebar.rs` the list; `files.rs` export, import and what this browser
+  keeps; `settings.rs` the reader's name, the sandbox and the autosave.
 - `src/main.rs`: starts the interface.
 - `tests/dom.rs`: the DOM layer in a real browser, under wasm-bindgen-test.
 - `tests/ui.rs`: the interface, mounted whole and driven as a reader would:
@@ -122,6 +131,17 @@ the app's floor rather than the core's.
 - **An ORCID iD typed bare becomes `https://orcid.org/…`**, and anything
   else must parse as an absolute IRI; otherwise the id made for this browser
   is used, and the settings say so.
+- **Exports come in reading order**, as the sidebar lists them, so that two
+  exports of the same document diff along the document. Each export mints
+  fresh ids for its collection and its page.
+- **What this browser keeps is keyed by the hash of the file**, as the
+  specification says, not by its canonical URL: a recompiled report is
+  another file, whose annotations come over by export and import, where
+  re-anchoring is visible. Kept on by default, since a closed tab should not
+  cost an afternoon's comments; it never stands in for an export.
+- **Import says what it did**: how many annotations were new, updated or
+  already there, and up to three of the items it could not read, by their
+  place in the file.
 - **Turning page scripts on reloads the document.** A sandbox only applies
   from the frame's next navigation, and Leptos updates the frame in place, so
   the change sets the sandbox and then the frame's `srcdoc` again.

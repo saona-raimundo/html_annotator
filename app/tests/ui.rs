@@ -34,7 +34,16 @@ struct Mounted<H> {
     _handle: H,
 }
 
+/// The app, with nothing kept in this browser from earlier tests: since
+/// phase 4 it keeps annotations per document, and every test here opens the
+/// same one.
 fn mount() -> Mounted<impl Sized> {
+    forget_everything();
+    mount_again()
+}
+
+/// The app, keeping whatever this browser kept: a reader's next visit.
+fn mount_again() -> Mounted<impl Sized> {
     let document = host();
     if document.get_element_by_id("app-style").is_none() {
         let style = document.create_element("style").unwrap();
@@ -67,6 +76,9 @@ impl<H> Mounted<H> {
     /// Open `html` through the app's file input, as if picked from disk,
     /// and wait for the frame to be read.
     async fn open(&self, name: &str, html: &str) -> (Window, Document) {
+        // The frame shows the previous document until the new one loads:
+        // wait for a different one, not for any.
+        let before = self.frame().map(|(_, document)| document);
         let bytes = js_sys::Uint8Array::from(html.as_bytes());
         let parts = js_sys::Array::of1(&bytes);
         let file = web_sys::File::new_with_u8_array_sequence(&parts, name).unwrap();
@@ -75,7 +87,11 @@ impl<H> Mounted<H> {
         let input: web_sys::HtmlInputElement = self.find("input[type=file]").unchecked_into();
         input.set_files(transfer.files().as_ref());
         input.dispatch_event(&event("change")).unwrap();
-        until("the frame to be read", || self.frame().is_some()).await;
+        until("the frame to be read", || {
+            self.frame()
+                .is_some_and(|(_, document)| Some(&document) != before.as_ref())
+        })
+        .await;
         self.frame().unwrap()
     }
 
@@ -422,4 +438,243 @@ async fn page_scripts_run_only_when_asked() {
     toggle.set_checked(false);
     toggle.dispatch_event(&event("change")).unwrap();
     until("the sandbox again", || sandbox() == "allow-same-origin").await;
+}
+
+// ------------------------------------------------------- phase 4: files
+
+/// What the app hands the browser to download, captured instead: the
+/// anchor's `click` is wrapped so that the blob is read before the app
+/// revokes its URL.
+fn capture_downloads() {
+    js_sys::Function::new_no_args(
+        "if (!window.__downloads) {
+            window.__downloads = [];
+            const click = HTMLAnchorElement.prototype.click;
+            HTMLAnchorElement.prototype.click = function () {
+                if (this.download && this.href.startsWith('blob:')) {
+                    const request = new XMLHttpRequest();
+                    request.open('GET', this.href, false);
+                    request.send();
+                    window.__downloads.push([this.download, request.responseText]);
+                } else {
+                    click.call(this);
+                }
+            };
+        }
+        window.__downloads.length = 0;",
+    )
+    .call0(&JsValue::NULL)
+    .unwrap();
+}
+
+/// The last download: its file name and text.
+fn last_download() -> Option<(String, String)> {
+    let window: JsValue = web_sys::window()?.into();
+    let downloads = js_sys::Reflect::get(&window, &JsValue::from_str("__downloads")).ok()?;
+    let downloads: js_sys::Array = downloads.dyn_into().ok()?;
+    let last: js_sys::Array = downloads.at(-1).dyn_into().ok()?;
+    Some((last.get(0).as_string()?, last.get(1).as_string()?))
+}
+
+/// Import `text` through the app's Import input, as a file named `name`.
+fn import(app: &Mounted<impl Sized>, name: &str, text: &str) {
+    let bytes = js_sys::Uint8Array::from(text.as_bytes());
+    let file =
+        web_sys::File::new_with_u8_array_sequence(&js_sys::Array::of1(&bytes), name).unwrap();
+    let transfer = web_sys::DataTransfer::new().unwrap();
+    transfer.items().add_with_file(&file).unwrap();
+    let input: web_sys::HtmlInputElement = app.find("input[name=import]").unchecked_into();
+    input.set_files(transfer.files().as_ref());
+    input.dispatch_event(&event("change")).unwrap();
+}
+
+/// Forget what this origin's storage keeps, so tests do not see each other.
+fn forget_everything() {
+    let storage = web_sys::window().unwrap().local_storage().unwrap().unwrap();
+    let keys: Vec<String> = (0..storage.length().unwrap())
+        .filter_map(|i| storage.key(i).unwrap())
+        .filter(|key| key.starts_with("html-annotator/annotations/"))
+        .collect();
+    for key in keys {
+        storage.remove_item(&key).unwrap();
+    }
+}
+
+/// Comment on `from` .. `to` through the menu and the editor.
+async fn comment_on(
+    app: &Mounted<impl Sized>,
+    window: &Window,
+    document: &Document,
+    from: &str,
+    to: &str,
+    comment: &str,
+) {
+    let before = app.count(".sidebar .entry");
+    select_text(window, document, from, to);
+    until("the menu", || app.has(".overlay.menu")).await;
+    app.press(".overlay.menu", "Comment");
+    until("the editor", || app.has(".overlay.editor textarea")).await;
+    app.type_comment(comment);
+    app.press(".overlay.editor", "Save");
+    until("the entry", || app.count(".sidebar .entry") == before + 1).await;
+}
+
+#[wasm_bindgen_test]
+async fn an_export_imports_into_a_fresh_app() {
+    capture_downloads();
+    let exported = {
+        let app = mount();
+        let (window, document) = app.open("toy.html", DOCUMENT).await;
+        comment_on(
+            &app,
+            &window,
+            &document,
+            "the value converges",
+            "O(1",
+            "Tight?",
+        )
+        .await;
+        comment_on(&app, &window, &document, "alphabet", "finite", "Which one?").await;
+        app.press(".export", "W3C annotations (.jsonld)");
+        let (name, text) = last_download().expect("a download");
+        assert_eq!(name, "toy.annotations.jsonld");
+        text
+    };
+    let value: serde_json::Value = serde_json::from_str(&exported).unwrap();
+    assert_eq!(value["type"], "AnnotationCollection");
+    assert_eq!(value["label"], "Annotations on «Toy report»");
+    assert_eq!(value["total"], 2);
+    // In reading order: the alphabet comes before the convergence.
+    assert_eq!(value["first"]["items"][0]["body"]["value"], "Which one?");
+
+    forget_everything();
+    let app = mount();
+    app.open("toy.html", DOCUMENT).await;
+    assert_eq!(app.count(".sidebar .entry"), 0);
+    import(&app, "toy.annotations.jsonld", &exported);
+    until("the imported entries", || app.count(".sidebar .entry") == 2).await;
+    assert!(
+        app.text(".notice")
+            .contains("Imported 2 annotations from toy.annotations.jsonld: 2 new.")
+    );
+    // Importing the same file again changes nothing.
+    import(&app, "toy.annotations.jsonld", &exported);
+    until("the second notice", || {
+        app.text(".notice").contains("2 already here")
+    })
+    .await;
+    assert_eq!(app.count(".sidebar .entry"), 2);
+    forget_everything();
+}
+
+#[wasm_bindgen_test]
+async fn the_markdown_export_writes_formulas_as_tex() {
+    capture_downloads();
+    let app = mount();
+    let (window, document) = app.open("toy.html", DOCUMENT).await;
+    comment_on(
+        &app,
+        &window,
+        &document,
+        "the value converges",
+        "O(1",
+        "Tight?",
+    )
+    .await;
+    app.press(".export", "Markdown (.md)");
+    let (name, text) = last_download().expect("a download");
+    assert_eq!(name, "toy.annotations.md");
+    assert!(
+        text.starts_with("# Annotations — Toy report\n1 annotation · exported "),
+        "{text}"
+    );
+    assert!(text.contains("\n## Convergence\n"), "{text}");
+    // This document's MathML carries no TeX annotation, so the formula keeps
+    // its rendered tokens; the fixture's Quarto output is checked natively.
+    assert!(
+        text.contains("\n> the value converges at rate O(1/n)\n"),
+        "{text}"
+    );
+    assert!(text.contains("\nTight? — "), "{text}");
+    forget_everything();
+}
+
+#[wasm_bindgen_test]
+async fn what_cannot_be_anchored_or_read_is_reported_not_dropped() {
+    let app = mount();
+    app.open("toy.html", DOCUMENT).await;
+    let file = serde_json::json!([
+        {
+            "id": "urn:uuid:gone",
+            "type": "Annotation",
+            "bodyValue": "About a sentence that was cut.",
+            "target": {
+                "source": "ni:///sha-256;older",
+                "selector": {"type": "TextQuoteSelector", "exact": "a sentence that is no longer here"}
+            }
+        },
+        {
+            "id": "urn:uuid:elsewhere",
+            "type": "Annotation",
+            "bodyValue": "Made on the published copy.",
+            "target": {
+                "source": "https://example.org/toy.html",
+                "selector": {"type": "TextQuoteSelector", "exact": "Let the alphabet be finite."}
+            }
+        },
+        "http://example.org/a-reference"
+    ]);
+    import(&app, "collaborator.jsonld", &file.to_string());
+    until("the entries", || app.count(".sidebar .entry") == 2).await;
+    let notice = app.text(".notice");
+    assert!(notice.contains("Imported 2 annotations"), "{notice}");
+    assert!(
+        notice.contains("1 could not be read: /2: http://example.org/a-reference is a reference"),
+        "{notice}"
+    );
+    // Found by its quote, and flagged as made on another version.
+    assert!(
+        app.text(".sidebar .entries .entry .meta")
+            .contains("other version")
+    );
+    // Not found at all: listed apart, with what it said.
+    assert!(app.text(".sidebar h3").starts_with("Unanchored (1)"));
+    assert!(
+        app.text(".sidebar .entry.unanchored")
+            .contains("a sentence that is no longer here")
+    );
+    assert!(
+        app.text(".sidebar .entry.unanchored")
+            .contains("About a sentence that was cut.")
+    );
+    forget_everything();
+}
+
+#[wasm_bindgen_test]
+async fn annotations_are_kept_in_this_browser_for_their_document() {
+    {
+        let app = mount();
+        let (window, document) = app.open("toy.html", DOCUMENT).await;
+        comment_on(&app, &window, &document, "alphabet", "finite", "Kept").await;
+    }
+    // A new visit, the same file: the comment is back.
+    {
+        let app = mount_again();
+        app.open("toy.html", DOCUMENT).await;
+        until("the kept entry", || app.count(".sidebar .entry") == 1).await;
+        assert_eq!(app.text(".sidebar .entry .comment"), "Kept");
+        // Another document has nothing kept.
+        app.open("other.html", "<!doctype html><p>Something else.</p>")
+            .await;
+        assert_eq!(app.count(".sidebar .entry"), 0);
+        // Back to the first, then forget it.
+        app.open("toy.html", DOCUMENT).await;
+        until("the kept entry", || app.count(".sidebar .entry") == 1).await;
+        app.press(".settings", "Forget this document's annotations");
+    }
+    let app = mount_again();
+    app.open("toy.html", DOCUMENT).await;
+    sleep(Duration::from_millis(200)).await;
+    assert_eq!(app.count(".sidebar .entry"), 0);
+    forget_everything();
 }

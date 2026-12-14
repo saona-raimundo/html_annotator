@@ -34,8 +34,11 @@ console_error_panic_hook = "0.1"
 [dependencies.web-sys]
 version = "0.3"
 features = [
+    "Blob",
+    "BlobPropertyBag",
     "CaretPosition",
     "CharacterData",
+    "Clipboard",
     "Crypto",
     "DataTransfer",
     "Document",
@@ -48,6 +51,7 @@ features = [
     "EventTarget",
     "File",
     "FileList",
+    "HtmlAnchorElement",
     "HtmlElement",
     "HtmlHeadElement",
     "HtmlIFrameElement",
@@ -57,6 +61,7 @@ features = [
     "Location",
     "MouseEvent",
     "Node",
+    "Navigator",
     "NodeList",
     "Range",
     "Response",
