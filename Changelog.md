@@ -8,6 +8,10 @@ Also, we try to adhere to the [Conventional Commits specification](https://www.c
 
 ## Unreleased
 
+- The sample has a figure: section 3 plots the estimator's error against
+  the sample size, an SVG image as Quarto embeds one, to try comments on an
+  element with. Its source, `tests/quarto/source.qmd`, has the figure too,
+  and the corpus's counts for it grew by the figure's caption.
 - Comments on an element, and notes on the whole document. An element is
   picked as the browsers' developer tools pick one: from the bar or with
   `e`, the element under the pointer is outlined and named, ↑ and ↓ climb

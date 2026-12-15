@@ -2,10 +2,10 @@
   "fixture": "quarto",
   "kind": "projection",
   "source": "source.qmd",
-  "provenance": "Rendered from source.qmd by Quarto with embed-resources and html-math-method: mathml (justfile). The counts were measured in phase 0, the same in Chromium 152 and Firefox 162. The quotes are what source.qmd says the text reads: formulas as the token text of their MathML in document order (\\hat{p} is p followed by U+0302 in its own element; \\qquad renders no text), and as their TeX in the Markdown export. Quarto closes the document with a heading of its own, \"Footnotes\", over the footnote of section 3.",
+  "provenance": "Rendered from source.qmd by Quarto with embed-resources and html-math-method: mathml (justfile). The counts were measured in phase 0, the same in Chromium 152 and Firefox 162, and again in Firefox and Chrome 159 once section 3 had its figure, an SVG plot that Pandoc embeds as an image: 9 text nodes and 257 code points more, its caption and the line breaks around its elements. The quotes are what source.qmd says the text reads: formulas as the token text of their MathML in document order (\\hat{p} is p followed by U+0302 in its own element; \\qquad renders no text), and as their TeX in the Markdown export. Quarto closes the document with a heading of its own, \"Footnotes\", over the footnote of section 3.",
   "projection": {
-    "code_points": 1466,
-    "text_nodes": 231,
+    "code_points": 1723,
+    "text_nodes": 240,
     "formulas": 16,
     "tex": 16,
     "display": 2

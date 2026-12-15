@@ -36,6 +36,8 @@ $$
 The value converges at rate $O(1/n)$ in mean square, and the same holds for the
 total variation distance up to a factor of $k$.[^tv]
 
+![Mean squared error of the empirical frequency against the sample size, for a letter of probability 0.3, both axes logarithmic from 10 to 10 000 and from 0.00001 to 0.1. The points are simulated; the dashed line is the bound, of slope −1.](convergence.svg){#fig-convergence fig-alt="A log-log plot of error against sample size: ten points falling along a dashed line of slope minus one."}
+
 [^tv]: Summing the per-letter bound over the $k$ letters.
 
 ## 4. Notation and characters

@@ -934,12 +934,14 @@ fn only_an_absolute_canonical_url_is_taken() {
 
 #[wasm_bindgen_test]
 async fn the_quarto_fixture_projects_as_phase_0_measured_it() {
-    // The same numbers in Chromium 152 and Firefox 162: a change here moves
-    // every offset in every annotation made on this document.
+    // The same numbers in Chromium 152 and Firefox 162, and in Firefox and
+    // Chrome 159 once section 3 had its figure, 257 code points and 9 text
+    // nodes more: a change here moves every offset in every annotation made
+    // on this document.
     let f = Fixture::document(QUARTO).await;
     let page = f.page();
-    assert_eq!(page.projection.len(), 1466);
-    assert_eq!(page.text_nodes(), 231);
+    assert_eq!(page.projection.len(), 1723);
+    assert_eq!(page.text_nodes(), 240);
     assert_eq!(page.formulas().len(), 16);
     assert!(page.formulas().iter().all(|formula| formula.tex.is_some()));
     assert_eq!(
