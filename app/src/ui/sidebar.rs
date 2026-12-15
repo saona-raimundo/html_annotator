@@ -9,6 +9,8 @@
 //! with the arrow keys, and an icon in the bar hides it and shows it again.
 //! Both are kept in this browser, as the settings are.
 
+use std::sync::Arc;
+
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
@@ -194,6 +196,23 @@ pub fn Sidebar() -> impl IntoView {
                     .into_iter()
                     .partition(|view| view.unanchored.is_none());
                 let total = anchored.len() + unanchored.len();
+                // One stop for Tab in the list: the current entry, or the
+                // first while none of these is current.
+                let ids: Arc<[String]> = anchored
+                    .iter()
+                    .chain(&unanchored)
+                    .map(|view| view.id.clone())
+                    .collect();
+                let stop = move |id: &str| {
+                    let ids = ids.clone();
+                    let id = id.to_string();
+                    Signal::derive(move || {
+                        ui.current.with(|current| match current {
+                            Some(current) if ids.contains(current) => *current == id,
+                            _ => ids.first() == Some(&id),
+                        })
+                    })
+                };
                 let mut previous: Option<Option<String>> = None;
                 let entries = anchored
                     .into_iter()
@@ -203,9 +222,10 @@ pub fn Sidebar() -> impl IntoView {
                             .flatten();
                         previous = Some(view.heading.clone());
                         // A heading label each time the heading changes.
+                        let stop = stop(&view.id);
                         view! {
                             {label.map(|heading| view! { <li class="group">{heading}</li> })}
-                            <Entry view=view />
+                            <Entry view=view stop=stop />
                         }
                     })
                     .collect_view();
@@ -220,7 +240,10 @@ pub fn Sidebar() -> impl IntoView {
                             <ol class="entries">
                                 {unanchored
                                     .into_iter()
-                                    .map(|view| view! { <Entry view=view /> })
+                                    .map(|view| {
+                                        let stop = stop(&view.id);
+                                        view! { <Entry view=view stop=stop /> }
+                                    })
                                     .collect_view()}
                             </ol>
                         }
@@ -242,7 +265,7 @@ pub fn Sidebar() -> impl IntoView {
 }
 
 #[component]
-fn Entry(view: View) -> impl IntoView {
+fn Entry(view: View, stop: Signal<bool>) -> impl IntoView {
     let ui = expect_context::<Ui>();
     let id = view.id.clone();
     let anchored = !view.spans.is_empty();
@@ -270,11 +293,61 @@ fn Entry(view: View) -> impl IntoView {
     };
     let label = confirming.clone();
     let places = view.spans.len();
+    let current = {
+        let id = id.clone();
+        move || ui.current.with(|c| c.as_deref() == Some(id.as_str()))
+    };
+    // Taking the focus, by Tab, a key or a click, makes it the current
+    // annotation and brings it into view.
+    let focused = {
+        let id = id.clone();
+        move |_| {
+            ui.current.set(Some(id.clone()));
+            ui.reveal(&id);
+        }
+    };
+    // Its own keys, not those of the buttons inside it.
+    let keydown = {
+        let id = id.clone();
+        move |ev: leptos::ev::KeyboardEvent| {
+            if ev.target() != ev.current_target() {
+                return;
+            }
+            match ev.key().as_str() {
+                "ArrowDown" => ui.step(1),
+                "ArrowUp" => ui.step(-1),
+                "Home" => ui.step(isize::MIN),
+                "End" => ui.step(isize::MAX),
+                "Enter" => {
+                    ui.return_to.set_value(Some(id.clone()));
+                    ui.edit(&id);
+                }
+                "Delete" | "Backspace" => {
+                    // Deleted, the focus goes to the entry that takes its
+                    // place.
+                    let confirmed = ui.confirming.with_untracked(|c| c.as_deref() == Some(&*id));
+                    if confirmed {
+                        ui.return_to.set_value(ui.neighbour(&id));
+                    }
+                    ui.press_delete(&id);
+                    if confirmed {
+                        ui.focus_back();
+                    }
+                }
+                _ => return,
+            }
+            ev.prevent_default();
+        }
+    };
     view! {
         <li
             class="entry"
             class:unanchored=!anchored
+            tabindex=move || if stop.get() { "0" } else { "-1" }
+            aria-current=move || current().then_some("true")
             on:click=reveal
+            on:focus=focused
+            on:keydown=keydown
             data-id=id.clone()
             style=format!("--mark: {}", view.colour.shades()[0].css())
         >

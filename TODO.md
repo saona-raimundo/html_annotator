@@ -8,6 +8,10 @@ without it. Section numbers are the
 
 ## 1. Keyboard navigation and touch
 
+**Done**, as planned below (see the Changelog). One thing differs: Escape
+on a popover opened by `j` or `k` gives the focus back to nothing in
+particular, since the popover was opened from no control.
+
 The interface only: nothing changes in what is written, so the W3C model
 is not concerned.
 

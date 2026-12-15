@@ -196,7 +196,7 @@ pub(super) fn shortcut(ui: &Ui, event: &web_sys::KeyboardEvent) -> bool {
 /// Whether `target` takes text: a text input, a text area, a list or
 /// anything editable. Read by property, since the document's elements
 /// belong to the frame's window and are no instances of this one's.
-fn in_text_field(target: Option<web_sys::EventTarget>) -> bool {
+pub(super) fn in_text_field(target: Option<web_sys::EventTarget>) -> bool {
     let Some(target) = target else {
         return false;
     };

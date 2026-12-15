@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Also, we try to adhere to the [Conventional Commits specification](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## Unreleased
+
+- Keyboard navigation and touch. The sidebar's entries are a list the
+  keyboard moves through: one stop for Tab, ↑ and ↓, Home and End, each
+  brought into view as it takes the focus; Enter edits and Delete deletes,
+  the focus coming back to the list. `j` and `k` move to the next and
+  previous annotation from the app or the document, and with the sidebar
+  hidden open its popover; with text selected, `c` comments and `h`
+  highlights. A selection made by touch, which no pointer is lifted to
+  end, is offered the menu once it rests; an entry's *Edit* and *Delete*
+  show where there is no hover; and controls are 44 pixels where the
+  pointer is coarse.
+- `TODO.md`: the features to come, with a draft plan each.
+
 ## [0.1.0] - 2026-12-15
 
 The first version: everything in the specification, its stretch goals, and

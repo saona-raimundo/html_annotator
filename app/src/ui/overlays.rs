@@ -8,6 +8,7 @@
 
 use html_annotator::Span;
 use leptos::prelude::*;
+use wasm_bindgen::JsCast;
 
 use super::sidebar::{clip, meta};
 use super::{Editing, Overlay, Ui, colours};
@@ -80,6 +81,16 @@ fn Menu(span: Span) -> impl IntoView {
 #[component]
 fn Popover(at: Span, ids: Vec<String>) -> impl IntoView {
     let ui = expect_context::<Ui>();
+    // Opened from the keyboard, it takes the focus, on its first button.
+    let list = NodeRef::<leptos::html::Ol>::new();
+    Effect::new(move |_| {
+        if let Some(list) = list.get()
+            && ui.focus_overlay.try_update_value(std::mem::take) == Some(true)
+            && let Ok(Some(button)) = list.query_selector("button")
+        {
+            let _ = button.unchecked_into::<web_sys::HtmlElement>().focus();
+        }
+    });
     let items = ids
         .into_iter()
         .filter_map(|id| ui.view(&id))
@@ -116,7 +127,7 @@ fn Popover(at: Span, ids: Vec<String>) -> impl IntoView {
         .collect_view();
     view! {
         <Floating span=Some(at) class="popover">
-            <ol role="dialog" aria-label="Annotations here">
+            <ol role="dialog" aria-label="Annotations here" node_ref=list>
                 {items}
             </ol>
         </Floating>

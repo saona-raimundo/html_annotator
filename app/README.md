@@ -30,6 +30,14 @@ page.
   icon, or with Ctrl+Z and Ctrl+Shift+Z (⌘Z and ⇧⌘Z on a Mac; Ctrl+Y
   redoes too): every comment, highlight, edit, deletion and import into the
   open document, a step at a time (F8).
+- **The keyboard** (F10): in the sidebar, ↑ and ↓, Home and End move from
+  one annotation to the next and bring each into view, Enter edits it and
+  Delete deletes it; `j` and `k`, anywhere outside a text field, move to
+  the next and previous; with text selected, by Shift and the arrows say,
+  `c` comments on it and `h` highlights it.
+- **Touch** (F10): a selection made with a finger is offered the menu once
+  it rests; an entry's *Edit* and *Delete* show without hovering; and
+  controls are large enough for a finger, 44 pixels.
 - **Save the HTML with its annotations** inside, as JSON-LD: one file to
   send. Opening it brings them back.
 - **Kept in this browser**: each document's annotations are remembered by
@@ -293,6 +301,31 @@ the app's floor rather than the core's.
   of its own. What showed an annotation that an undo takes away closes, as
   after a deletion, and a comment being written on it is handed back in a
   notice. The buttons' tips say what they would undo or redo.
+- **The sidebar is the keyboard's list.** Its entries are one stop for
+  Tab, the current one's, and take the arrows, Home and End among
+  themselves, as a list box does; an entry that takes the focus, however,
+  becomes the current annotation and is brought into view, as a click
+  does. Enter edits, and closing the editor gives the focus back to the
+  entry; Delete asks once more, as the button does, and the entry that
+  takes its place takes the focus. `j` and `k`, as mail and feed readers
+  have them, reach the list from anywhere, the document included: they
+  work outside text fields and with no Ctrl, Alt or ⌘, which are other
+  shortcuts'. With the sidebar hidden, they open each annotation's popover
+  instead, which takes the focus, and Escape closes. With text selected,
+  `c` and `h` are the menu's two buttons.
+- **A selection is offered the menu once it rests.** Lifting the mouse or a
+  key says a selection is done, but touch handles move it without any
+  event reaching the page but `selectionchange`; so a selection that has
+  not changed for 400 ms is offered the menu too, and the menu of one
+  that is gone is taken back. A pointer still down is still selecting,
+  and lifting it decides; an open editor holds a draft and is left alone.
+- **Touch is the same app, sized for a finger.** Where the device has no
+  hover (`hover: none`), what hover shows shows anyway, an entry's *Edit*
+  and *Delete*; where the pointer is coarse, controls are 44 pixels, as
+  touch guidelines ask. The test runner cannot emulate either media
+  feature, so the tests check the rules are there, and they were seen at
+  work in Firefox made to report a coarse pointer and no hover
+  (`ui.primaryPointerCapabilities`).
 - **A menu closes when the reader goes elsewhere**: on a press anywhere
   outside it, in the bar, the sidebar or the document, when the focus moves
   out of it, and on Escape. A press in the document is heard in the frame,

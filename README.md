@@ -39,6 +39,10 @@ server and no account, and once opened works offline too.
 - **Add someone's annotations** by opening their `.jsonld` file with the
   document, or into the document already open. They are merged with yours,
   and whatever could not be read is reported.
+- **Keyboard and touch**: `j` and `k` move through the annotations, the
+  arrows within the sidebar, and with text selected `c` comments and `h`
+  highlights; on a tablet, a selection made with a finger is offered the
+  same menu, and every control is large enough to tap.
 - **Undo and redo** any change to the annotations with the curved arrows
   beside **+**, or with Ctrl+Z and Ctrl+Shift+Z (⌘Z and ⇧⌘Z on a Mac).
 - **Who you are**, behind the person icon: your name, recorded as the

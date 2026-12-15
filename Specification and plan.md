@@ -1,6 +1,6 @@
 # HTML annotator: specification and plan
 
-*Draft, 2026-10-11; revised 2026-12-13 after a conformance review against the W3C Recommendation and narrowing math to MathML, 2026-12-14 after the first review, so that part of a formula can be quoted, and 2026-12-15 for version 0.1.0, which settles the open decisions, takes in the stretch goals and adds undo and redo (F8) and colours (F9).*
+*Draft, 2026-10-11; revised 2026-12-13 after a conformance review against the W3C Recommendation and narrowing math to MathML, 2026-12-14 after the first review, so that part of a formula can be quoted, and 2026-12-15 for version 0.1.0, which settles the open decisions, takes in the stretch goals and adds undo and redo (F8) and colours (F9); since then, keyboard and touch (F10).*
 
 ## Summary
 
@@ -31,6 +31,7 @@ Every feature below maps onto standard constructs. The one place v1 knowingly be
 | F7 | Import | Loads a JSON-LD file (a single annotation, an array, or a collection), re-anchors it, and merges by `id`. A collaborator's notes can be layered onto your own this way. |
 | F8 | Undo and redo | Every change to the annotations, a comment, a highlight, an edit, a deletion or an import into the open document, can be undone and redone a step at a time, with two buttons in the bar or with Ctrl+Z and Ctrl+Shift+Z (⌘ on a Mac). A document opened starts a history of its own. |
 | F9 | Colours | An annotation is yellow, aqua, blue or pink, a square tetrad on the OKLCH colour wheel, or any other hue. Each reader chooses their colour under who they are, between their name and their identifier, and their annotations are made in it; an annotation's colour is changed in its editor. Only the hue is chosen: how dark a colour shows says how many annotations overlap. Carried as the REC's styles (§4.4). |
+| F10 | Keyboard and touch | Everything can be done from the keyboard: the sidebar's entries are a list moved through with the arrows, `j` and `k` move to the next and previous annotation from anywhere, and with text selected `c` comments and `h` highlights. On touch, a selection made with a finger is offered the menu once it rests, nothing needs hover, and controls are large enough for a finger. |
 
 Not in v1: threaded replies, real-time collaboration, PDF or image targets, annotation tags, and any server sync. Math rendered by MathJax or KaTeX was to be left out too, with math supported only as native MathML; the stretch goals of phase 6 brought both in, and 0.1.0 has them (see Math below).
 

@@ -13,6 +13,7 @@ mod folder;
 mod history;
 mod icons;
 pub mod incoming;
+mod keys;
 mod overlays;
 mod settings;
 mod sidebar;
@@ -44,6 +45,11 @@ const FLASH: Duration = Duration::from_millis(1200);
 /// How long a page's scripts must leave it alone before it is read again: a
 /// script that builds a page in a burst of changes is read once, at the end.
 const QUIET: Duration = Duration::from_millis(150);
+
+/// How long a selection must rest before the menu is offered for it, when
+/// no pointer is lifted to say it is done: one made by touch, whose handles
+/// move without any pointer event reaching the page.
+const SETTLE: Duration = Duration::from_millis(400);
 
 /// Start the app on `<body>`.
 pub fn start() {
@@ -235,6 +241,18 @@ pub struct Ui {
     pending: StoredValue<Vec<(String, String)>>,
     /// The reader's changes to the annotations, to undo and redo.
     pub history: RwSignal<history::History>,
+    /// The annotation the keyboard is on (`keys.rs`).
+    pub current: RwSignal<Option<String>>,
+    /// The entry to give the focus back to once the overlay opened from it
+    /// closes.
+    pub return_to: StoredValue<Option<String>>,
+    /// Whether the overlay about to open takes the focus: it was opened
+    /// from the keyboard.
+    pub focus_overlay: StoredValue<bool>,
+    /// Whether a pointer is down on the document, still selecting.
+    pressing: StoredValue<bool>,
+    /// Counts the selection's changes, to offer the menu after the last.
+    selections: StoredValue<u64>,
 }
 
 impl Ui {
@@ -304,6 +322,11 @@ impl Ui {
             sidebar: RwSignal::new(sidebar::Layout::load()),
             pending: StoredValue::new(Vec::new()),
             history: RwSignal::new(history::History::default()),
+            current: RwSignal::new(None),
+            return_to: StoredValue::new(None),
+            focus_overlay: StoredValue::new(false),
+            pressing: StoredValue::new(false),
+            selections: StoredValue::new(0),
         }
     }
 
@@ -499,7 +522,18 @@ impl Ui {
             // A press in the document is outside every menu of the bar,
             // and a drop of files on it is for the app: the app's own window
             // never hears either.
-            Listener::new(&document, "pointerdown", move |_| close_menus(None)),
+            Listener::new(&document, "pointerdown", move |_| {
+                close_menus(None);
+                ui.pressing.set_value(true);
+            }),
+            Listener::new(&document, "pointercancel", move |_| {
+                ui.pressing.set_value(false)
+            }),
+            // A selection made by touch, or by keys, or changed by its
+            // handles: offered the menu once it rests.
+            Listener::new(&document, "selectionchange", move |_| {
+                ui.selection_changed()
+            }),
             Listener::new(&document, "dragover", move |event| {
                 incoming::allow_drop(event.unchecked_ref());
             }),
@@ -507,12 +541,15 @@ impl Ui {
                 ui.dropped(event.unchecked_ref())
             }),
             Listener::new(&document, "pointerup", move |event| {
+                ui.pressing.set_value(false);
                 let pointer: &web_sys::MouseEvent = event.unchecked_ref();
                 ui.pointer(f64::from(pointer.client_x()), f64::from(pointer.client_y()));
             }),
-            // Undo and redo answer their keys in the document too.
+            // Undo and redo, and the keyboard's other keys, answer in the
+            // document too.
             Listener::new(&document, "keydown", move |event| {
-                history::shortcut(&ui, event.unchecked_ref());
+                let key: &web_sys::KeyboardEvent = event.unchecked_ref();
+                let _ = history::shortcut(&ui, key) || keys::shortcut(&ui, key);
             }),
             Listener::new(&document, "keyup", move |event| {
                 let key: &web_sys::KeyboardEvent = event.unchecked_ref();
@@ -675,6 +712,41 @@ impl Ui {
             }
             _ => self.dismiss(),
         }
+    }
+
+    /// The frame's selection changed: once it rests, offer the menu for
+    /// it, or take back the menu of one that is gone. A pointer still down
+    /// is still selecting, and lifting it decides (`pointer`); an editor
+    /// holds a draft, and is left alone.
+    fn selection_changed(&self) {
+        if self.pressing.get_value() {
+            return;
+        }
+        let generation = self.selections.get_value() + 1;
+        self.selections.set_value(generation);
+        let ui = *self;
+        set_timeout(
+            move || {
+                // Not if another change came since, a pointer is down, or
+                // the app is gone.
+                if ui.selections.try_get_value() != Some(generation)
+                    || ui.pressing.try_get_value() != Some(false)
+                {
+                    return;
+                }
+                let Some(overlay) = ui.overlay.try_get_untracked() else {
+                    return;
+                };
+                match (ui.selection(), overlay) {
+                    (_, Overlay::Editor(_)) => {}
+                    (Some(span), Overlay::Menu(shown)) if shown == span => {}
+                    (Some(span), _) => ui.overlay.set(Overlay::Menu(span)),
+                    (None, Overlay::Menu(_)) => ui.overlay.set(Overlay::None),
+                    (None, _) => {}
+                }
+            },
+            SETTLE,
+        );
     }
 
     /// A key was released in the frame, perhaps extending a selection.
@@ -927,8 +999,16 @@ pub fn App() -> impl IntoView {
     let keys = window_event_listener(leptos::ev::keydown, move |ev| {
         if ev.key() == "Escape" {
             close_menus(None);
+            ui.dismiss();
         } else {
-            history::shortcut(&ui, &ev);
+            let _ = history::shortcut(&ui, &ev) || keys::shortcut(&ui, &ev);
+        }
+    });
+    // An overlay opened from an entry gives the focus back to it on
+    // closing.
+    Effect::new(move |_| {
+        if ui.overlay.with(|overlay| *overlay == Overlay::None) {
+            ui.focus_back();
         }
     });
     // Files dropped anywhere on the app come in, as under +; on the
@@ -1153,6 +1233,11 @@ fn Welcome() -> impl IntoView {
             <p>
                 "The document is shown with its scripts off, and nothing leaves this page: "
                 "there is no server and no account."
+            </p>
+            <p>
+                "From the keyboard, " <kbd>"j"</kbd> " and " <kbd>"k"</kbd>
+                " move through the annotations, and with text selected, " <kbd>"c"</kbd>
+                " comments and " <kbd>"h"</kbd> " highlights."
             </p>
             <p>
                 <button on:click=move |_| ui.open_sample()>"Open the sample"</button>

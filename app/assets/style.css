@@ -561,6 +561,49 @@ blockquote {
 	color: var(--muted);
 }
 
+/* The entry the keyboard is on, and the focus where it is. */
+.entry[aria-current="true"] {
+	background: var(--surface);
+}
+
+.entry:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 1px;
+}
+
+/* Touch: what hover shows shows without it, and a control is large enough
+   for a finger, 44 pixels. */
+@media (hover: none) {
+	.entry .actions {
+		visibility: visible;
+	}
+}
+
+@media (pointer: coarse) {
+	.icon-button,
+	details.menu > summary.icon-button {
+		width: 2.75rem;
+		height: 2.75rem;
+	}
+
+	.colours .swatch {
+		width: 2.25rem;
+		height: 2.25rem;
+	}
+
+	.colours .hue {
+		height: 1.5rem;
+	}
+
+	.overlay button,
+	.entry .actions button,
+	.panel button,
+	.notice button {
+		min-width: 2.75rem;
+		min-height: 2.75rem;
+	}
+}
+
 /* Narrow windows: the sidebar goes under the document. */
 
 /* The sidebar's edge: a strip over its border, wider than the border, to

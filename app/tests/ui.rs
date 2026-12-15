@@ -177,6 +177,13 @@ fn release(document: &Document, x: f64, y: f64) {
 /// Select `from` .. `to` (inclusive of `to`) in the frame and release the
 /// pointer, as at the end of a drag.
 fn select_text(window: &Window, document: &Document, from: &str, to: &str) {
+    select_range(window, document, from, to);
+    release(document, 0.0, 0.0);
+}
+
+/// Select `from` .. `to` in the frame, and nothing more: no pointer is
+/// lifted and no key released, as when touch handles move a selection.
+fn select_range(window: &Window, document: &Document, from: &str, to: &str) {
     let page = Page::read(document).unwrap();
     let text = page.projection.as_str();
     let start = text.find(from).unwrap();
@@ -188,7 +195,6 @@ fn select_text(window: &Window, document: &Document, from: &str, to: &str) {
     let selection = window.get_selection().unwrap().unwrap();
     selection.remove_all_ranges().unwrap();
     selection.add_range(&range).unwrap();
-    release(document, 0.0, 0.0);
 }
 
 /// The centre of the first box of `needle` in the frame.
@@ -2253,4 +2259,279 @@ async fn a_highlight_s_colour_is_changed_in_its_edit_window_too() {
     // Still a highlight: saved with no text.
     assert_eq!(app.text(".sidebar .entry .comment"), "Highlight");
     forget_everything();
+}
+
+// ------------------------------------------------------- keyboard and touch
+
+/// `key` pressed on `target`, as a keydown.
+fn key(target: &web_sys::EventTarget, key: &str) {
+    let init = web_sys::KeyboardEventInit::new();
+    init.set_bubbles(true);
+    init.set_cancelable(true);
+    init.set_key(key);
+    let event =
+        web_sys::KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &init).unwrap();
+    target.dispatch_event(&event).unwrap();
+}
+
+/// The sidebar's entries, in order.
+fn entries(app: &Mounted<impl Sized>) -> Vec<HtmlElement> {
+    let found = app.root.query_selector_all(".sidebar .entry").unwrap();
+    (0..found.length())
+        .filter_map(|i| found.get(i))
+        .map(|node| node.unchecked_into())
+        .collect()
+}
+
+/// The `data-id` of the element that has the focus, if it is an entry.
+fn focused_entry() -> Option<String> {
+    host().active_element()?.get_attribute("data-id")
+}
+
+fn tab_stops(app: &Mounted<impl Sized>) -> Vec<String> {
+    entries(app)
+        .iter()
+        .map(|entry| entry.get_attribute("tabindex").unwrap_or_default())
+        .collect()
+}
+
+/// Three annotations in reading order: two comments and a highlight.
+async fn three(app: &Mounted<impl Sized>, window: &Window, document: &Document) -> Vec<String> {
+    comment_on(app, window, document, "alphabet", "finite", "One").await;
+    comment_on(app, window, document, "the value converges", "O(1", "Two").await;
+    highlight_text(app, window, document, "This", "follows").await;
+    entries(app)
+        .iter()
+        .map(|entry| entry.get_attribute("data-id").unwrap())
+        .collect()
+}
+
+#[wasm_bindgen_test]
+async fn the_sidebar_is_a_list_to_move_through() {
+    let app = mount().await;
+    let (window, document) = app.open("toy.html", DOCUMENT).await;
+    let ids = three(&app, &window, &document).await;
+    // One stop for Tab: the first entry, until another is current.
+    assert_eq!(tab_stops(&app), ["0", "-1", "-1"]);
+    entries(&app)[0].focus().unwrap();
+    until("the first current", || {
+        entries(&app)[0].get_attribute("aria-current").as_deref() == Some("true")
+    })
+    .await;
+    // Brought into view, in focus.
+    until("in focus", || painted(&window, "html-annotator-focus") == 1).await;
+    // The arrows, Home and End move through it.
+    key(&entries(&app)[0], "ArrowDown");
+    until("the second", || focused_entry().as_ref() == Some(&ids[1])).await;
+    until("the second the stop", || {
+        tab_stops(&app) == ["-1", "0", "-1"]
+    })
+    .await;
+    key(&entries(&app)[1], "End");
+    until("the last", || focused_entry().as_ref() == Some(&ids[2])).await;
+    key(&entries(&app)[2], "ArrowDown");
+    sleep(Duration::from_millis(50)).await;
+    assert_eq!(focused_entry().as_ref(), Some(&ids[2]), "past the end");
+    key(&entries(&app)[2], "Home");
+    until("the first", || focused_entry().as_ref() == Some(&ids[0])).await;
+    key(&entries(&app)[0], "ArrowUp");
+    until("the first still", || {
+        focused_entry().as_ref() == Some(&ids[0])
+    })
+    .await;
+
+    // Enter edits it, and closing the editor gives the focus back.
+    key(&entries(&app)[0], "Enter");
+    until("the editor", || app.has(".overlay.editor textarea")).await;
+    app.press(".overlay.editor", "Cancel");
+    until("the focus back", || {
+        !app.has(".overlay.editor") && focused_entry().as_ref() == Some(&ids[0])
+    })
+    .await;
+
+    // Delete asks once more, then deletes, and the next takes the focus.
+    key(&entries(&app)[0], "Delete");
+    until("the question", || {
+        app.text(".sidebar .entry").contains("Confirm delete")
+    })
+    .await;
+    key(&entries(&app)[0], "Delete");
+    until("the deletion", || app.count(".sidebar .entry") == 2).await;
+    until("the next in focus", || {
+        focused_entry().as_ref() == Some(&ids[1])
+    })
+    .await;
+    forget_everything();
+}
+
+#[wasm_bindgen_test]
+async fn j_and_k_move_through_the_annotations_from_anywhere() {
+    let app = mount().await;
+    let (window, document) = app.open("toy.html", DOCUMENT).await;
+    let ids = three(&app, &window, &document).await;
+    let in_document: web_sys::EventTarget = document.body().unwrap().into();
+    let in_app: web_sys::EventTarget = host().body().unwrap().into();
+    key(&in_document, "j");
+    until("the first", || focused_entry().as_ref() == Some(&ids[0])).await;
+    key(&in_app, "j");
+    until("the second", || focused_entry().as_ref() == Some(&ids[1])).await;
+    key(&in_document, "k");
+    until("the first again", || {
+        focused_entry().as_ref() == Some(&ids[0])
+    })
+    .await;
+    // Not while typing.
+    key(&app.find("input[name=name]"), "j");
+    sleep(Duration::from_millis(50)).await;
+    assert_eq!(focused_entry().as_ref(), Some(&ids[0]));
+
+    // With the sidebar hidden, the next one's popover opens, and takes the
+    // focus; Escape closes it.
+    app.find(".sidebar-toggle")
+        .unchecked_into::<HtmlElement>()
+        .click();
+    until("the sidebar hidden", || {
+        app.find(".sidebar").has_attribute("hidden")
+    })
+    .await;
+    key(&in_app, "j");
+    until("its popover", || {
+        app.has(".overlay.popover") && app.text(".overlay.popover .comment") == "Two"
+    })
+    .await;
+    until("the focus in it", || {
+        host()
+            .active_element()
+            .is_some_and(|element| element.closest(".overlay.popover").ok().flatten().is_some())
+    })
+    .await;
+    key(&host().active_element().unwrap(), "Escape");
+    until("closed", || !app.has(".overlay.popover")).await;
+    app.find(".sidebar-toggle")
+        .unchecked_into::<HtmlElement>()
+        .click();
+    forget_everything();
+}
+
+#[wasm_bindgen_test]
+async fn text_selected_by_keys_is_commented_with_c_and_highlighted_with_h() {
+    let app = mount().await;
+    let (window, document) = app.open("toy.html", DOCUMENT).await;
+    let in_document: web_sys::EventTarget = document.body().unwrap().into();
+    let keyup = |document: &Document| {
+        let init = web_sys::KeyboardEventInit::new();
+        init.set_bubbles(true);
+        init.set_key("ArrowRight");
+        init.set_shift_key(true);
+        let event =
+            web_sys::KeyboardEvent::new_with_keyboard_event_init_dict("keyup", &init).unwrap();
+        document.dispatch_event(&event).unwrap();
+    };
+    // Shift and the arrows, as with caret browsing: the menu shows.
+    select_range(&window, &document, "alphabet", "finite");
+    keyup(&document);
+    until("the menu", || app.has(".overlay.menu")).await;
+    key(&in_document, "h");
+    until("the highlight", || app.count(".sidebar .entry") == 1).await;
+    assert!(!app.has(".overlay.menu"));
+    assert_eq!(app.text(".sidebar .entry .comment"), "Highlight");
+    select_range(&window, &document, "the value", "converges");
+    keyup(&document);
+    until("the menu", || app.has(".overlay.menu")).await;
+    key(&in_document, "c");
+    until("the editor", || app.has(".overlay.editor textarea")).await;
+    assert!(
+        app.text(".overlay.editor blockquote")
+            .contains("the value converges")
+    );
+    forget_everything();
+}
+
+#[wasm_bindgen_test]
+async fn a_selection_that_rests_is_offered_the_menu() {
+    let app = mount().await;
+    let (window, document) = app.open("toy.html", DOCUMENT).await;
+    // As touch handles move a selection: no pointer lifted, no key
+    // released.
+    select_range(&window, &document, "alphabet", "finite");
+    until("the menu", || app.has(".overlay.menu")).await;
+    // Gone, the menu goes with it.
+    window
+        .get_selection()
+        .unwrap()
+        .unwrap()
+        .remove_all_ranges()
+        .unwrap();
+    until("no menu", || !app.has(".overlay.menu")).await;
+    // A pointer still down is still selecting: lifting it decides.
+    let init = web_sys::PointerEventInit::new();
+    init.set_bubbles(true);
+    init.set_pointer_id(1);
+    let down = web_sys::PointerEvent::new_with_event_init_dict("pointerdown", &init).unwrap();
+    document.dispatch_event(&down).unwrap();
+    select_range(&window, &document, "the value", "converges");
+    sleep(Duration::from_millis(800)).await;
+    assert!(!app.has(".overlay.menu"));
+    release(&document, 0.0, 0.0);
+    until("the menu on release", || app.has(".overlay.menu")).await;
+    forget_everything();
+}
+
+/// The rules the app's stylesheet gives `selector` under media rules
+/// whose condition holds `condition`: property and value.
+fn rule_under(condition: &str, selector: &str, property: &str) -> Option<String> {
+    let get = |object: &JsValue, key: &str| js_sys::Reflect::get(object, &JsValue::from_str(key));
+    let sheets = js_sys::Array::from(&get(&host().into(), "styleSheets").ok()?);
+    for sheet in sheets.iter() {
+        let Ok(rules) = get(&sheet, "cssRules") else {
+            continue;
+        };
+        for rule in js_sys::Array::from(&rules).iter() {
+            let media = get(&rule, "conditionText")
+                .ok()?
+                .as_string()
+                .unwrap_or_default();
+            if !media.contains(condition) {
+                continue;
+            }
+            for inner in js_sys::Array::from(&get(&rule, "cssRules").ok()?).iter() {
+                let selectors = get(&inner, "selectorText")
+                    .ok()?
+                    .as_string()
+                    .unwrap_or_default();
+                if selectors.split(',').any(|s| s.trim() == selector) {
+                    let style = get(&inner, "style").ok()?;
+                    let get_value: js_sys::Function =
+                        get(&style, "getPropertyValue").ok()?.unchecked_into();
+                    return get_value
+                        .call1(&style, &JsValue::from_str(property))
+                        .ok()?
+                        .as_string();
+                }
+            }
+        }
+    }
+    None
+}
+
+#[wasm_bindgen_test]
+async fn touch_needs_no_hover_and_has_targets_for_a_finger() {
+    let _app = mount().await;
+    // Without hover, an entry's Edit and Delete show.
+    assert_eq!(
+        rule_under("hover: none", ".entry .actions", "visibility").as_deref(),
+        Some("visible")
+    );
+    // With a coarse pointer, controls are 44 pixels.
+    for selector in [
+        ".icon-button",
+        "details.menu > summary.icon-button",
+        ".overlay button",
+        ".entry .actions button",
+    ] {
+        let size = rule_under("pointer: coarse", selector, "width")
+            .filter(|width| !width.is_empty())
+            .or_else(|| rule_under("pointer: coarse", selector, "min-width"));
+        assert_eq!(size.as_deref(), Some("2.75rem"), "{selector}");
+    }
 }
