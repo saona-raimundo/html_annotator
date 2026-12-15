@@ -40,8 +40,8 @@ is not concerned.
 
 ## 2. Comments on an element: the document, an element, a figure's region
 
-**Done** for the whole document and an element, as planned below (see the
-Changelog); **a figure's region is next**. What differs from the plan:
+**Done**, as planned below (see the Changelog). What differs from the
+plan:
 
 - One selector, a `CssSelector`: it finds the element by id or by path
   alone, and a second selector would only have to agree with it.
@@ -51,6 +51,23 @@ Changelog); **a figure's region is next**. What differs from the plan:
   symbols, which a reader rarely means and a path into would be fragile.
 - On touch, the bar's button starts picking, and a tap takes the element
   under it.
+- A region is drawn while picking, by a drag on the image rather than
+  after picking it: a click takes the whole image, a drag a region of it.
+  It is also drawn on a drawing, a canvas or a video. There is no keyboard
+  way to draw one.
+- A region is in whole percents, the only numbers the media fragment's
+  grammar has: one drawn is widened to the whole percents around it. One
+  in pixels, from another tool, is not read: it needs the image's own
+  size. A refinement this tool cannot follow leaves the annotation
+  unanchored, rather than shown on the whole element.
+- The Markdown export quotes a region by its image's selector and where it
+  lies, `` `#fig-1 img`, 10–40% across, 20–60% down ``, rather than by the
+  image's alternative text, which the core does not read.
+- The W3C's conformance suite cannot see a refinement: its `refinedBy`
+  detection refers to its definition by a key with a space, `"$ref "`, and
+  that definition sets `required` beside a `$ref`, which draft 4 ignores.
+  `tests/schemas.rs` checks the refinement against the suite's definitions
+  of the parts instead.
 
 **W3C: yes.** A target with no selector is the whole document (§3.1, the
 Recommendation's first example). An element is selected by a
@@ -86,13 +103,12 @@ fragment, `xywh=percent:…` (§4.2.1).
   for each kind of target.
 - Settled: on touch, where there is no pointer to hover with, the bar's
   button starts picking and a tap takes the element under it.
-- Still to build, the region of a figure: with an image picked, a
-  rectangle dragged on it; the target the image's `CssSelector` refined
-  (`refinedBy`, §4.2.9) by a `FragmentSelector` conforming to the media
-  fragments specification, `xywh=percent:x,y,w,h` (§4.2.1), so the region
-  survives the image being shown at another size. The core types
-  `refinedBy`; the margin becomes a box over the region; the Markdown
-  export quotes the image's alternative text and the region.
+- The region of a figure: a rectangle dragged on an image; the target the
+  image's `CssSelector` refined (`refinedBy`, §4.2.9) by a
+  `FragmentSelector` conforming to the media fragments specification,
+  `xywh=percent:x,y,w,h` (§4.2.1; Media Fragments URI 1.0 §4.2.2), so the
+  region survives the image being shown at another size. The core types
+  `refinedBy`; the margin becomes a box over the region.
 
 ## 3. Replies
 

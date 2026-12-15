@@ -32,7 +32,7 @@ Every feature below maps onto standard constructs. The one place v1 knowingly be
 | F8 | Undo and redo | Every change to the annotations, a comment, a highlight, an edit, a deletion or an import into the open document, can be undone and redone a step at a time, with two buttons in the bar or with Ctrl+Z and Ctrl+Shift+Z (⌘ on a Mac). A document opened starts a history of its own. |
 | F9 | Colours | An annotation is yellow, aqua, blue or pink, a square tetrad on the OKLCH colour wheel, or any other hue. Each reader chooses their colour under who they are, between their name and their identifier, and their annotations are made in it; an annotation's colour is changed in its editor. Only the hue is chosen: how dark a colour shows says how many annotations overlap. Carried as the REC's styles (§4.4). |
 | F10 | Keyboard and touch | Everything can be done from the keyboard: the sidebar's entries are a list moved through with the arrows, `j` and `k` move to the next and previous annotation from anywhere, and with text selected `c` comments and `h` highlights. On touch, a selection made with a finger is offered the menu once it rests, nothing needs hover, and controls are large enough for a finger. |
-| F11 | Comments on an element or the document | An element, a figure, a table, a section, is picked as the browsers' developer tools pick one: from the bar or with `e`, the element under the pointer is outlined and named, ↑ and ↓ climb to its parent and back, and a click or a tap takes it. A comment on it shows as a margin round it in the comment's colour, and stands where its text begins. A note on the whole document, from the top of the sidebar, comes first. Carried as a `CssSelector` (§4.2.2), and a target with no selector (§3.1). |
+| F11 | Comments on an element or the document | An element, a figure, a table, a section, is picked as the browsers' developer tools pick one: from the bar or with `e`, the element under the pointer is outlined and named, ↑ and ↓ climb to its parent and back, and a click or a tap takes it. A comment on it shows as a margin round it in the comment's colour, and stands where its text begins. A note on the whole document, from the top of the sidebar, comes first. On an image, a drawing, a canvas or a video, a drag draws a region of it instead, which gets a box in the comment's colour. Carried as a `CssSelector` (§4.2.2), refined (§4.2.9) by a media fragment (§4.2.1) for a region, and a target with no selector (§3.1). |
 
 Not in v1: threaded replies, real-time collaboration, PDF or image targets, annotation tags, and any server sync. Math rendered by MathJax or KaTeX was to be left out too, with math supported only as native MathML; the stretch goals of phase 6 brought both in, and 0.1.0 has them (see Math below).
 
@@ -114,7 +114,21 @@ The selector is the element's id when the document gives it one that no other el
 
 A note on the whole document has a target with no selector, its source and state alone: the whole of the document, as a target that is only an IRI is in the REC's first example (§3.1). It comes before every heading, in the sidebar and the export.
 
-A region of a figure, a rectangle within an image, is to follow: the element's selector refined (§4.2.9) by a media fragment (§4.2.1). See `TODO.md`.
+A region of an image, a drawing, a canvas or a video is its selector refined (§4.2.9) by a `FragmentSelector` (§4.2.1) that conforms to Media Fragments, whose spatial dimension it is, in percent of the image's own width and height (Media Fragments URI 1.0 §4.2.2):
+
+```json
+"selector": {
+  "type": "CssSelector",
+  "value": "#fig-convergence > figure:nth-of-type(1) > div:nth-of-type(1) > img:nth-of-type(1)",
+  "refinedBy": {
+    "type": "FragmentSelector",
+    "conformsTo": "http://www.w3.org/TR/media-frags/",
+    "value": "xywh=percent:59,49,15,17"
+  }
+}
+```
+
+In percent, a region holds wherever and however large the image is shown; in whole numbers, since the fragment's grammar has no others, a region drawn is widened to the whole percents around it. A region in pixels, the fragment's default unit, is not read, since it needs the image's own size; nor is any other refinement of an element, and such an annotation is unanchored rather than shown on the whole element. A region is drawn while picking, by a drag on the image, and shows as a box over it in the comment's colour; it stands where the image does, and the Markdown export quotes it by the image's selector and where it lies, `` `#fig-convergence > … > img:nth-of-type(1)`, 59–74% across, 49–66% down `` for the one above.
 
 ### Text projection
 

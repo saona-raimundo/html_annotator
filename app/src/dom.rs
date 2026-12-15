@@ -24,7 +24,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use html_annotator::mathml::{self, ATTRIBUTES};
-use html_annotator::{Colour, Heading, Outline, Projection, Span, colour, coverage_with};
+use html_annotator::{Colour, Heading, Outline, Projection, Region, Span, colour, coverage_with};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use web_sys::{Document, Element, Event, EventTarget, Node, Range, Text, Window};
@@ -1123,6 +1123,63 @@ pub fn rect_of(element: &Element) -> Rect {
     Rect::of(&element.get_bounding_client_rect())
 }
 
+/// Whether a region of `element` can be drawn and commented on: an image,
+/// a drawing, a canvas or a video, what a media fragment's spatial
+/// dimension selects from (Media Fragments URI 1.0 §4.2.2).
+pub fn drawable(element: &Element) -> bool {
+    matches!(
+        element.local_name().as_str(),
+        "img" | "svg" | "canvas" | "video"
+    )
+}
+
+/// What `element` shows, in the frame's viewport: its box within its border
+/// and padding, which a region of it is in percent of.
+pub fn content_rect(window: &Window, element: &Element) -> Rect {
+    let rect = rect_of(element);
+    let Ok(Some(style)) = window.get_computed_style(element) else {
+        return rect;
+    };
+    let px = |property: &str| {
+        style
+            .get_property_value(property)
+            .ok()
+            .and_then(|value| value.trim_end_matches("px").parse::<f64>().ok())
+            .unwrap_or(0.0)
+    };
+    Rect {
+        left: rect.left + px("border-left-width") + px("padding-left"),
+        top: rect.top + px("border-top-width") + px("padding-top"),
+        right: rect.right - px("border-right-width") - px("padding-right"),
+        bottom: rect.bottom - px("border-bottom-width") - px("padding-bottom"),
+    }
+}
+
+/// Where `region` of what `content` shows lies, in the same coordinates.
+pub fn region_rect(content: Rect, region: Region) -> Rect {
+    let (left, top, right, bottom) = region.fractions();
+    let (width, height) = (content.right - content.left, content.bottom - content.top);
+    Rect {
+        left: content.left + left * width,
+        top: content.top + top * height,
+        right: content.left + right * width,
+        bottom: content.top + bottom * height,
+    }
+}
+
+/// The region of what `content` shows that the rectangle from `from` to
+/// `to`, points in the same coordinates, covers: the whole percents around
+/// it, clipped to it. `None` if it covers nothing of it.
+pub fn region_between(content: Rect, from: (f64, f64), to: (f64, f64)) -> Option<Region> {
+    let (width, height) = (content.right - content.left, content.bottom - content.top);
+    if width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    let x = |at: f64| (at - content.left) / width;
+    let y = |at: f64| (at - content.top) / height;
+    Region::around(x(from.0), y(from.1), x(to.0), y(to.1))
+}
+
 /// The document's canonical URL, if it declares an absolute one.
 ///
 /// It becomes `target.source`, so that collaborators who annotate the
@@ -1309,7 +1366,7 @@ fn shaded(layer: Layer, marks: &[(Span, Colour)]) -> Vec<(Span, Shade)> {
 const FOCUS: &str = "rgb(28 28 36 / 0.78)";
 const FOCUS_TEXT: &str = "white";
 /// The margin of an element in focus: the band's colour, opaque.
-const FOCUS_FRAME: &str = "rgb(28 28 36)";
+pub const FOCUS_FRAME: &str = "rgb(28 28 36)";
 
 /// The rules of `shade` on `layer`, prose and formulas alike: `background`,
 /// and the text in `text` if given; and an element commented on, a margin
@@ -1350,11 +1407,15 @@ fn rules(layer: Layer, shade: Shade, background: &str, text: Option<&str>, frame
 
 /// The element under the pointer while picking one to comment on, outlined
 /// as the browsers' own *Pick an element* does, and the crosshair over the
-/// whole document meanwhile, with nothing in it to select.
+/// whole document meanwhile, with nothing in it to select; and on what a
+/// region can be drawn on, a finger draws, rather than scrolling, and the
+/// pointer does not drag the image away.
 const PICKING: &str = "[data-html-annotator-pick] { outline: 2px dashed rgb(47 93 158) !important; \
      outline-offset: 2px !important; }\n\
      html[data-html-annotator-picking], html[data-html-annotator-picking] * { cursor: crosshair !important; \
-     -webkit-user-select: none !important; user-select: none !important; }\n";
+     -webkit-user-select: none !important; user-select: none !important; }\n\
+     html[data-html-annotator-picking] :is(img, svg, canvas, video) { touch-action: none !important; \
+     -webkit-user-drag: none !important; }\n";
 
 /// The attribute that outlines the element under the pointer while picking.
 pub const PICK: &str = "data-html-annotator-pick";

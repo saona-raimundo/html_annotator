@@ -8,6 +8,20 @@ Also, we try to adhere to the [Conventional Commits specification](https://www.c
 
 ## Unreleased
 
+- Comments on a region of an image. While picking, a drag on an image, a
+  drawing, a canvas or a video draws a rectangle, and takes that region of
+  it; a click still takes the whole element, and the label says that a
+  region can be drawn. The comment targets the image's `CssSelector`
+  refined (§4.2.9) by a `FragmentSelector` that conforms to Media
+  Fragments, `xywh=percent:x,y,w,h` (§4.2.1), in whole percents of what
+  the image shows, so it holds however large the image is shown. It shows
+  as a box over the region in the comment's colour, in focus when read; a
+  click in it reads it. The sidebar lists it as a region of its image,
+  and the Markdown export quotes it by the image's selector and where it
+  lies. The core types `FragmentSelector` and `refinedBy`, reads a region
+  as `About::Region`, and makes one with `SpecificResource::region`; a
+  refinement it cannot follow leaves an annotation unanchored rather than
+  on the whole element.
 - The sample has a figure: section 3 plots the estimator's error against
   the sample size, an SVG image as Quarto embeds one, to try comments on an
   element with. Its source, `tests/quarto/source.qmd`, has the figure too,

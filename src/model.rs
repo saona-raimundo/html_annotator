@@ -16,6 +16,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::region::{MEDIA_FRAGMENTS, Region};
+
 /// The JSON-LD context every annotation document names.
 pub const CONTEXT: &str = "http://www.w3.org/ns/anno.jsonld";
 
@@ -73,6 +75,7 @@ type_name!(SpecificResourceType = "SpecificResource");
 type_name!(TextQuoteSelectorType = "TextQuoteSelector");
 type_name!(TextPositionSelectorType = "TextPositionSelector");
 type_name!(CssSelectorType = "CssSelector");
+type_name!(FragmentSelectorType = "FragmentSelector");
 type_name!(TimeStateType = "TimeState");
 
 /// A property the Recommendation lets carry one value or several.
@@ -322,7 +325,20 @@ impl Annotation {
             return About::Text;
         }
         if let Some(css) = self.specific_targets().find_map(SpecificResource::css) {
-            return About::Element(&css.value);
+            return match css.refined_by.as_deref() {
+                None => About::Element(&css.value),
+                // Refinements given together are alternatives for the same
+                // selection (§4.2.9): the first this tool can follow. None
+                // it can, and the annotation is about a part of the element
+                // it cannot show, rather than the whole of it.
+                Some(refinements) => refinements
+                    .iter()
+                    .find_map(|refinement| match refinement {
+                        Selector::Fragment(fragment) => fragment.region(),
+                        _ => None,
+                    })
+                    .map_or(About::Other, |region| About::Region(&css.value, region)),
+            };
         }
         let whole = |target: &Target| match target {
             Target::Specific(resource) => resource.selectors().next().is_none(),
@@ -345,11 +361,15 @@ pub enum About<'a> {
     /// An element of it, a figure or a table say, by a CSS selector
     /// (§4.2.2).
     Element(&'a str),
+    /// A region of an image, by the image's CSS selector refined (§4.2.9)
+    /// by a media fragment (§4.2.1).
+    Region(&'a str, Region),
     /// The whole document: a target that selects no part of it, or names it
     /// by its IRI alone (§3.2.1).
     Document,
     /// Something this tool does not show: a part selected by XPath, by a
-    /// range, a region of an image…
+    /// range, by a fragment of the document's IRI, a part of an element
+    /// other than a region…
     Other,
 }
 
@@ -472,6 +492,17 @@ impl SpecificResource {
         )
     }
 
+    /// The region `region` of the image that the CSS selector `css` selects
+    /// in `source`: the selector refined (§4.2.9) by a media fragment
+    /// (§4.2.1), as the file last modified at `modified` had it.
+    pub fn region(source: String, modified: Option<String>, css: String, region: Region) -> Self {
+        SpecificResource::new(
+            source,
+            modified.map(|date| State::Time(TimeState::new(date))),
+            vec![Selector::Css(CssSelector::new(css).with_region(region))],
+        )
+    }
+
     /// The whole of `source`, no part of it: what a note on the whole
     /// document is about.
     pub fn whole(source: String, modified: Option<String>) -> Self {
@@ -550,19 +581,24 @@ pub enum Selector {
     TextQuote(TextQuoteSelector),
     TextPosition(TextPositionSelector),
     Css(CssSelector),
-    /// An XPath, Range, Fragment or any other selector, or a reference to
-    /// one, kept as it arrived.
+    Fragment(FragmentSelector),
+    /// An XPath, Range or any other selector, or a reference to one, kept as
+    /// it arrived.
     Other(Value),
 }
 
 /// An element, by a CSS selector (§4.2.2): what a comment on a figure or a
-/// table made here selects. `refinedBy`, and whatever else another tool
-/// gives it, is kept as it came.
+/// table made here selects. Whatever else another tool gives it is kept as
+/// it came.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CssSelector {
     #[serde(rename = "type")]
     kind: CssSelectorType,
     pub value: String,
+    /// What narrows it, applied to the element it selects (§4.2.9): here a
+    /// region of an image. Several are alternatives for the same selection.
+    #[serde(rename = "refinedBy", default, skip_serializing_if = "Option::is_none")]
+    pub refined_by: Option<Box<OneOrMany<Selector>>>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -572,7 +608,59 @@ impl CssSelector {
         CssSelector {
             kind: CssSelectorType,
             value,
+            refined_by: None,
             extra: Map::new(),
+        }
+    }
+
+    /// Narrowed to `region` of the image it selects.
+    pub fn with_region(mut self, region: Region) -> Self {
+        self.refined_by = Some(Box::new(OneOrMany::One(Selector::Fragment(
+            FragmentSelector::from_region(region),
+        ))));
+        self
+    }
+}
+
+/// A part of a resource by a fragment of its IRI, in the syntax that
+/// `conformsTo` names (§4.2.1): here a region of an image, by a media
+/// fragment refining the image's CSS selector. Whatever else another tool
+/// gives it, a `refinedBy` of its own included, is kept as it came.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FragmentSelector {
+    #[serde(rename = "type")]
+    kind: FragmentSelectorType,
+    pub value: String,
+    /// The specification of the fragment's syntax, which a Fragment
+    /// Selector SHOULD name (§4.2.1).
+    #[serde(
+        rename = "conformsTo",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub conforms_to: Option<String>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl FragmentSelector {
+    /// `region` of an image, as a media fragment.
+    pub fn from_region(region: Region) -> Self {
+        FragmentSelector {
+            kind: FragmentSelectorType,
+            value: region.fragment(),
+            conforms_to: Some(MEDIA_FRAGMENTS.to_string()),
+            extra: Map::new(),
+        }
+    }
+
+    /// The region of an image it selects: when it is a media fragment in
+    /// percent, and says it conforms to Media Fragments or says nothing of
+    /// what it conforms to.
+    pub fn region(&self) -> Option<Region> {
+        match self.conforms_to.as_deref() {
+            None | Some(MEDIA_FRAGMENTS) => Region::parse(&self.value),
+            Some(_) => None,
         }
     }
 }
@@ -1011,5 +1099,88 @@ mod tests {
             }))],
         ));
         assert_eq!(xpath.about(), About::Other);
+    }
+
+    #[test]
+    fn a_region_is_the_image_s_selector_refined_by_a_media_fragment() {
+        let region = Region::new(10, 20, 30, 40).unwrap();
+        let plot = Annotation::new(
+            "urn:uuid:2".to_string(),
+            "2026-12-15T10:00:00Z".to_string(),
+            None,
+            SpecificResource::region(
+                "ni:///sha-256;here".to_string(),
+                Some("2026-12-15T09:00:00Z".to_string()),
+                "#fig-convergence img".to_string(),
+                region,
+            ),
+            "This point is off the line.",
+        );
+        assert_eq!(plot.about(), About::Region("#fig-convergence img", region));
+        let json = serde_json::to_value(&plot).unwrap();
+        assert_eq!(
+            json["target"]["selector"],
+            serde_json::json!([{
+                "type": "CssSelector",
+                "value": "#fig-convergence img",
+                "refinedBy": {
+                    "type": "FragmentSelector",
+                    "conformsTo": "http://www.w3.org/TR/media-frags/",
+                    "value": "xywh=percent:10,20,30,40"
+                }
+            }])
+        );
+        // Read back, it is the same region.
+        let read: Annotation = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(read.about(), About::Region("#fig-convergence img", region));
+        assert_eq!(serde_json::to_value(&read).unwrap(), json);
+    }
+
+    #[test]
+    fn a_refinement_this_tool_cannot_follow_is_not_the_whole_element() {
+        let about = |refined_by: Value| {
+            let annotation: Annotation = serde_json::from_value(serde_json::json!({
+                "id": "urn:uuid:3",
+                "type": "Annotation",
+                "target": {
+                    "source": "ni:///sha-256;here",
+                    "selector": {"type": "CssSelector", "value": "#fig-1 img", "refinedBy": refined_by}
+                }
+            }))
+            .unwrap();
+            match annotation.about() {
+                About::Region(css, region) => format!("{css} {}", region.fragment()),
+                About::Element(css) => format!("element {css}"),
+                other => format!("{other:?}"),
+            }
+        };
+        let media = |value: &str| serde_json::json!({"type": "FragmentSelector", "conformsTo": MEDIA_FRAGMENTS, "value": value});
+        assert_eq!(
+            about(media("xywh=percent:1,2,3,4")),
+            "#fig-1 img xywh=percent:1,2,3,4"
+        );
+        // Without `conformsTo`, a media fragment is still one.
+        assert_eq!(
+            about(serde_json::json!({"type": "FragmentSelector", "value": "xywh=percent:1,2,3,4"})),
+            "#fig-1 img xywh=percent:1,2,3,4"
+        );
+        // Alternatives: the first this tool can follow.
+        let quote = serde_json::json!({"type": "TextQuoteSelector", "exact": "Figure"});
+        assert_eq!(
+            about(serde_json::json!([quote, media("xywh=percent:5,5,10,10")])),
+            "#fig-1 img xywh=percent:5,5,10,10"
+        );
+        // Text within the element, pixels, a fragment of another syntax:
+        // a part of the element, which is not shown as the whole of it.
+        assert_eq!(about(quote), "Other");
+        assert_eq!(about(media("xywh=pixel:10,10,50,50")), "Other");
+        assert_eq!(
+            about(serde_json::json!({
+                "type": "FragmentSelector",
+                "conformsTo": "http://tools.ietf.org/rfc/rfc3236",
+                "value": "xywh=percent:1,2,3,4"
+            })),
+            "Other"
+        );
     }
 }

@@ -19,7 +19,8 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use html_annotator::{
-    Agent, Annotation, Colour, Projection, Span, SpecificResource, export, select, timestamp,
+    Agent, Annotation, Colour, Projection, Region, Span, SpecificResource, export, select,
+    timestamp,
 };
 
 fn suite() -> PathBuf {
@@ -70,16 +71,7 @@ impl Assertion {
 /// names they use for them.
 fn assertions(test: &str) -> Vec<Assertion> {
     let root = suite();
-    let definitions: Vec<(String, Value)> = std::fs::read_dir(root.join("definitions"))
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|e| e == "json"))
-        .map(|path| {
-            let name = path.file_name().unwrap().to_string_lossy().to_string();
-            (name, read(&path))
-        })
-        .collect();
-
+    let definitions = definitions();
     read(&root.join(test))["assertions"]
         .as_array()
         .unwrap_or_else(|| panic!("{test} lists no assertions"))
@@ -109,6 +101,34 @@ fn assertions(test: &str) -> Vec<Assertion> {
             }
         })
         .collect()
+}
+
+/// The suite's definitions, `definitions/*.json`, by file name.
+fn definitions() -> Vec<(String, Value)> {
+    std::fs::read_dir(suite().join("definitions"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|e| e == "json"))
+        .map(|path| {
+            let name = path.file_name().unwrap().to_string_lossy().to_string();
+            (name, read(&path))
+        })
+        .collect()
+}
+
+/// One of the suite's definitions of a specific resource's parts,
+/// `specificResource.json#/definitions/{name}`, compiled on its own.
+fn definition(name: &str) -> jsonschema::Validator {
+    let schema = serde_json::json!({
+        "id": "definition.json",
+        "$ref": format!("specificResource.json#/definitions/{name}")
+    });
+    jsonschema::options()
+        .with_draft(jsonschema::Draft::Draft4)
+        .should_validate_formats(true)
+        .with_retriever(Definitions(definitions()))
+        .build(&schema)
+        .unwrap_or_else(|e| panic!("{name} does not compile: {e}"))
 }
 
 /// Names of the assertions in `test` of `kind` that `instance` fails.
@@ -308,10 +328,23 @@ fn not_on_text() -> Vec<Annotation> {
         ),
         Annotation::new(
             "urn:uuid:5c2a3b4d-6e7f-4a8b-9c0d-1e2f3a4b5c6d".to_string(),
+            created.clone(),
+            None,
+            SpecificResource::whole(SOURCE.to_string(), modified.clone()),
+            "Clear overall.",
+        ),
+        Annotation::new(
+            "urn:uuid:6d3b4c5e-7f8a-4b9c-8d1e-2f3a4b5c6d7e".to_string(),
             created,
             None,
-            SpecificResource::whole(SOURCE.to_string(), modified),
-            "Clear overall.",
+            SpecificResource::region(
+                SOURCE.to_string(),
+                modified,
+                "#fig-convergence > figure:nth-of-type(1) > div:nth-of-type(1) > img:nth-of-type(1)"
+                    .to_string(),
+                Region::new(70, 55, 20, 30).unwrap(),
+            ),
+            "This point sits above the line.",
         ),
     ]
 }
@@ -335,6 +368,44 @@ fn an_element_and_the_whole_document_meet_every_must() {
         found.iter().any(|name| name == "4.2.2-cssSelector"),
         "met are {found:?}"
     );
+}
+
+#[test]
+fn a_region_is_a_css_selector_refined_by_a_media_fragment_the_suite_recognises() {
+    let region = serde_json::to_value(&not_on_text()[2]).unwrap();
+    let selector = &region["target"]["selector"];
+    let found = holding(&assertions("annotations/annotationOptionals.test"), &region);
+    assert!(
+        found.iter().any(|name| name == "4.2.2-cssSelector"),
+        "met are {found:?}"
+    );
+    // The suite's `4.3.3-refinedBy` holds for any target with a selector or
+    // a state, so it says nothing here: its detection names the definition
+    // it means by a key with a space, `"$ref "`, which is no reference, and
+    // that definition puts `required` beside a `$ref`, which draft 4
+    // ignores. So the refinement is checked against the definitions of the
+    // parts themselves. A selector of the model refines the image's (§4.2.9):
+    let css = &selector[0];
+    let refined = definition("refinedByDefined");
+    assert!(refined.is_valid(css), "{css}");
+    // a fragment selector, which says what it conforms to, as §4.2.1 says
+    // it SHOULD: Media Fragments.
+    let fragment = &css["refinedBy"];
+    assert!(
+        definition("fragmentSelectorDetected").is_valid(fragment),
+        "{fragment}"
+    );
+    let conforms = definition("conformsToPropertyFound");
+    assert!(conforms.is_valid(fragment), "{fragment}");
+    assert_eq!(fragment["conformsTo"], "http://www.w3.org/TR/media-frags/");
+    assert_eq!(fragment["value"], "xywh=percent:70,55,20,30");
+    // Neither holds of what is not so: the checks mean something.
+    let mut broken = css.clone();
+    broken["refinedBy"] = serde_json::json!({"type": "Nonsense", "value": "x"});
+    assert!(!refined.is_valid(&broken));
+    let mut broken = fragment.clone();
+    broken.as_object_mut().unwrap().remove("conformsTo");
+    assert!(!conforms.is_valid(&broken));
 }
 
 #[test]

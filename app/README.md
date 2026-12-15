@@ -251,6 +251,11 @@ so it cannot be checked there.
   colour and count, `hue184-1`, with one rule per pair, as the
   highlights' are; no style of the page's own is changed.
 
+- **A region is in percent of what the image shows**: its box within its
+  border and padding (`dom::content_rect`), which is what a media fragment
+  is in percent of. A region drawn is widened to the whole percents around
+  it (`Region::around`), the only numbers the fragment's grammar has.
+
 ### It is its own workspace
 
 `app/Cargo.toml` carries an empty `[workspace]` table, as the playground of
@@ -287,6 +292,21 @@ the app's floor rather than the core's.
   every such entry with what the element is, `figure #fig-plot`.
 - **A note on the whole document is under the count, at the top of the
   sidebar**, the place it is listed in, first.
+- **A region is drawn while picking**, by a drag on an image, a drawing, a
+  canvas or a video: a click takes the whole element, and a press that
+  moves more than four pixels draws instead, so that a tap's wobble is
+  still a tap. The image keeps the pointer until it is lifted, even past
+  the frame's edge; a finger draws rather than scrolls, and the pointer
+  does not drag the image away (`touch-action` and `-webkit-user-drag`
+  while picking). The click that ends a drawing is cancelled, so that a
+  link round the image is not followed.
+- **The regions commented on are boxes over the frame, drawn by the app**,
+  since nothing in CSS outlines part of an image. They are clipped to the
+  frame, follow its scrolling, and let the pointer through: the frame
+  hit-tests its own clicks, a region before the image it is of. A box is
+  in the deepest shade of the comment's colour, over a light fill of its
+  first, with a white ring for dark images; in focus, in the focus's
+  dark.
 - **Delete asks once more, and can be undone.** The second press is the
   confirmation, and *Undo* brings back a deletion regretted later.
 - **A click elsewhere closes the menu and the popover, not the editor**,

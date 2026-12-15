@@ -128,16 +128,24 @@ fn creator_names_are_read() {
 
 #[test]
 fn what_is_not_used_is_kept_whole() {
-    // A refined fragment selector (29) and a selector given by IRI (19) are
-    // not anchored by, and stay as they arrived.
-    for n in [19, 29] {
-        let anno = example(n);
-        let target = anno.specific_targets().next().unwrap();
-        assert!(
-            target.selectors().all(|s| matches!(s, Selector::Other(_))),
-            "anno{n}.json"
-        );
+    // A selector given by IRI (19) is not anchored by, and stays as it
+    // arrived.
+    let anno = example(19);
+    let target = anno.specific_targets().next().unwrap();
+    assert!(target.selectors().all(|s| matches!(s, Selector::Other(_))));
+    assert_eq!(anno.about(), About::Other);
+    // Nor is a fragment of the page's IRI, refined by a quote (29): read as
+    // a fragment selector, its refinement carried along.
+    let anno = example(29);
+    match anno.specific_targets().next().unwrap().selectors().next() {
+        Some(Selector::Fragment(fragment)) => {
+            assert_eq!(fragment.value, "para5");
+            assert_eq!(fragment.region(), None);
+            assert_eq!(fragment.extra["refinedBy"]["exact"], "Selected Text");
+        }
+        other => panic!("anno29.json: {other:?}"),
     }
+    assert_eq!(anno.about(), About::Other);
     // A CSS selector (21) selects an element, which this tool comments on.
     let anno = example(21);
     match anno.specific_targets().next().unwrap().selectors().next() {

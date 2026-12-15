@@ -28,6 +28,7 @@ fn place(ui: Ui, anchor: &Anchor) -> Option<(f64, f64, bool)> {
     let rects = match anchor {
         Anchor::Text(span) => ui.rects(*span),
         Anchor::Element(css) => ui.element_rect(css).into_iter().collect(),
+        Anchor::Region(css, region) => ui.region_rect(css, *region).into_iter().collect(),
         Anchor::Document => Vec::new(),
     };
     let (first, last) = (rects.first()?, rects.last()?);
@@ -165,6 +166,7 @@ fn Editor(editing: Editing) -> impl IntoView {
             let view = ui.view(id);
             let title = match view.as_ref().map(|v| &v.kind) {
                 Some(Kind::Element { .. }) => "Edit comment on an element",
+                Some(Kind::Region { .. }) => "Edit comment on a region",
                 Some(Kind::Document) => "Edit note on the whole document",
                 _ => "Edit comment",
             };
@@ -179,6 +181,11 @@ fn Editor(editing: Editing) -> impl IntoView {
             ui.describe(css),
             "Comment on an element",
         ),
+        Editing::NewRegion(css, region) => (
+            Some(Anchor::Region(css.clone(), *region)),
+            format!("{}, {}", ui.describe(css), region.describe()),
+            "Comment on a region",
+        ),
         Editing::NewDocument => (
             Some(Anchor::Document),
             "The whole document".to_string(),
@@ -187,7 +194,10 @@ fn Editor(editing: Editing) -> impl IntoView {
     };
     let existing = match &editing {
         Editing::Existing(id) => Some(id.clone()),
-        Editing::New(_) | Editing::NewElement(_) | Editing::NewDocument => None,
+        Editing::New(_)
+        | Editing::NewElement(_)
+        | Editing::NewRegion(..)
+        | Editing::NewDocument => None,
     };
     let textarea = NodeRef::<leptos::html::Textarea>::new();
     Effect::new(move |_| {

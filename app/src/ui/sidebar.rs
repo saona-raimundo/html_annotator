@@ -371,6 +371,12 @@ fn Entry(view: View, stop: Signal<bool>) -> impl IntoView {
                     Kind::Element { what, .. } => {
                         Some(view! { <span class="badge about">{what.clone()}</span> }.into_any())
                     }
+                    Kind::Region { what, .. } => {
+                        Some(
+                            view! { <span class="badge about">{format!("region of {what}")}</span> }
+                                .into_any(),
+                        )
+                    }
                     Kind::Document => {
                         Some(view! { <span class="badge about">"whole document"</span> }.into_any())
                     }

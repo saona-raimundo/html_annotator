@@ -70,9 +70,12 @@ pub fn render(
             }
         }
         // An element is quoted by its text, a figure's caption say, or, with
-        // none, an image, by its selector; the whole document is not quoted.
+        // none, an image, by its selector; a region of an image by the
+        // image's selector and where it lies in it; the whole document is
+        // not quoted.
         let quote = match p.annotation.about() {
             About::Element(css) if first.is_empty() => code(css),
+            About::Region(css, region) => format!("{}, {}", code(css), region.describe()),
             _ => quoted(&inline(&outline.pieces(projection, first, Math::Tex))),
         };
         out.push_str(&item(&quote, p));
@@ -89,6 +92,7 @@ pub fn render(
                 .unwrap_or_default();
             let quote = match p.annotation.about() {
                 About::Element(css) => code(css),
+                About::Region(css, region) => format!("{}, {}", code(css), region.describe()),
                 _ => quoted(&escape_inline(&exact)),
             };
             out.push_str(&item(&quote, p));
@@ -438,6 +442,26 @@ mod tests {
             SpecificResource::element(HERE.to_string(), None, "#fig-9".to_string()),
             "Gone.",
         );
+        let point = made(
+            "urn:point",
+            SpecificResource::region(
+                HERE.to_string(),
+                None,
+                "#fig-2 > img".to_string(),
+                crate::Region::new(70, 10, 20, 30).unwrap(),
+            ),
+            "An outlier?",
+        );
+        let lost_point = made(
+            "urn:lost-point",
+            SpecificResource::region(
+                HERE.to_string(),
+                None,
+                "#fig-9 > img".to_string(),
+                crate::Region::new(0, 0, 50, 50).unwrap(),
+            ),
+            "Gone too.",
+        );
         let at = |annotation, spans: Vec<Span>, method| Placed {
             annotation,
             anchoring: Anchoring::Anchored { spans, method },
@@ -449,15 +473,19 @@ mod tests {
             // "Plain words here." as the figure's caption.
             at(&figure, vec![Span::new(92, 109)], Method::Element),
             at(&image, vec![Span::new(109, 109)], Method::Element),
+            at(&point, vec![Span::new(109, 109)], Method::Element),
         ];
         placed[1].heading = Some(Span::new(86, 91));
         placed[2].heading = Some(Span::new(86, 91));
-        placed.push(Placed {
-            annotation: &lost,
-            anchoring: Anchoring::Unanchored(Unanchored::NotFound),
-            heading: None,
-            on_this_document: true,
-        });
+        placed[3].heading = Some(Span::new(86, 91));
+        for lost in [&lost, &lost_point] {
+            placed.push(Placed {
+                annotation: lost,
+                anchoring: Anchoring::Unanchored(Unanchored::NotFound),
+                heading: None,
+                on_this_document: true,
+            });
+        }
         let out = render(&placed, &projection, &outline, "Title", "2026-10-11");
         // The note on the document right under the title, with no quote.
         let note_at = out.find("Clear overall.").unwrap();
@@ -466,5 +494,8 @@ mod tests {
         assert!(out.contains("> Plain words here.\n\nLog scale?"));
         assert!(out.contains("> `#fig-2 > img`\n\nToo small."));
         assert!(out.contains("## Unanchored\n\n> `#fig-9`\n\nGone."));
+        // A region by its image and where it lies in it, found or not.
+        assert!(out.contains("> `#fig-2 > img`, 70–90% across, 10–40% down\n\nAn outlier?"));
+        assert!(out.contains("> `#fig-9 > img`, 0–50% across, 0–50% down\n\nGone too."));
     }
 }

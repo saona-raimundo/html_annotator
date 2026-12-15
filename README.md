@@ -26,8 +26,9 @@ server and no account, and once opened works offline too.
 - **Comment on an element**, a figure, a table, a section, with the
   picker in the bar or `e`: the element under the pointer is outlined, ↑
   and ↓ climb to its parent and back, and a click takes it. It gets a
-  margin in the comment's colour. A **note on the whole document**, from
-  the top of the sidebar, comes first.
+  margin in the comment's colour. On a plot or any image, **drag a
+  rectangle** to comment on that region of it. A **note on the whole
+  document**, from the top of the sidebar, comes first.
 - **Colours**: yellow, aqua, blue or pink, or any hue. Your annotations
   are made in the colour chosen under who you are, and an annotation's
   colour is changed by editing it. Where annotations overlap, their colours

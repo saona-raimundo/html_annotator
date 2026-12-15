@@ -607,6 +607,47 @@ blockquote {
 	white-space: nowrap;
 }
 
+/* The label's hint, over what a region can be drawn on: white on the
+   label's blue, not the muted grey of a form's hints. */
+.pick-hint {
+	margin-left: 0.6em;
+	opacity: 0.85;
+	font-family: system-ui, sans-serif;
+}
+
+/* The regions commented on, boxes over the frame in each annotation's colour
+   (set inline), clipped to it, and transparent to the pointer: the frame
+   hit-tests its clicks. A white ring keeps a box seen on a dark image. */
+.regions {
+	position: absolute;
+	inset: 0;
+	z-index: 1;
+	overflow: hidden;
+	pointer-events: none;
+}
+
+.region {
+	position: absolute;
+	box-sizing: border-box;
+	border: 2px solid;
+	border-radius: 2px;
+	box-shadow: 0 0 0 1px rgb(255 255 255 / 0.9);
+}
+
+.region.focus {
+	border-width: 3px;
+}
+
+/* The rectangle being drawn, in the picker's blue. */
+.drawn {
+	position: absolute;
+	z-index: 8;
+	box-sizing: border-box;
+	border: 2px dashed rgb(47 93 158);
+	background: rgb(47 93 158 / 0.12);
+	pointer-events: none;
+}
+
 /* The entry the keyboard is on, and the focus where it is. */
 .entry[aria-current="true"] {
 	background: var(--surface);

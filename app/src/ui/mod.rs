@@ -26,8 +26,8 @@ use std::time::Duration;
 
 use html_annotator::{
     About, Anchoring, Annotation, Colour, Identity, Math, Method, Outline, Placed, Projection,
-    Span, SpecificResource, Unanchored, anchor, anchor_annotation, embed, ni, place_with, select,
-    timestamp,
+    Region, Span, SpecificResource, Unanchored, anchor, anchor_annotation, embed, ni, place_with,
+    select, timestamp,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -127,6 +127,14 @@ pub enum Kind {
     /// #fig-1`: a margin goes round it. Its spans are where its text lies,
     /// or where it stands.
     Element { css: String, what: String },
+    /// A region of an image, by the image's selector, and what the image is
+    /// to a reader: a box goes round the region. Its spans are where the
+    /// image stands.
+    Region {
+        css: String,
+        region: Region,
+        what: String,
+    },
     /// The whole document, before everything in it.
     Document,
 }
@@ -138,6 +146,8 @@ pub enum Anchor {
     Text(Span),
     /// An element, by its selector, under it or over it.
     Element(String),
+    /// A region of an image, by the image's selector, under it or over it.
+    Region(String, Region),
     /// The whole document: the top of the frame.
     Document,
 }
@@ -151,7 +161,10 @@ impl View {
             Kind::Element { css, .. } if self.unanchored.is_none() => {
                 Some(Anchor::Element(css.clone()))
             }
-            Kind::Element { .. } => None,
+            Kind::Region { css, region, .. } if self.unanchored.is_none() => {
+                Some(Anchor::Region(css.clone(), *region))
+            }
+            Kind::Element { .. } | Kind::Region { .. } => None,
             Kind::Text => self.spans.first().map(|&span| Anchor::Text(span)),
         }
     }
@@ -175,6 +188,8 @@ impl View {
         let excerpt = match &kind {
             Kind::Document => "The whole document".to_string(),
             Kind::Element { what, .. } if excerpt.trim().is_empty() => what.clone(),
+            // A region reads as where it lies in its image.
+            Kind::Region { region, what, .. } => format!("{what}, {}", region.describe()),
             _ => excerpt,
         };
         View {
@@ -217,7 +232,8 @@ fn anchor_in_frame(frame: &Option<Frame>, annotation: &Annotation) -> Option<Anc
             spans: vec![Span::new(0, 0)],
             method: Method::Document,
         }),
-        About::Element(css) => Some(
+        // A region stands where its image does.
+        About::Element(css) | About::Region(css, _) => Some(
             frame
                 .as_ref()
                 .and_then(|f| {
@@ -241,12 +257,81 @@ fn kind_in_frame(frame: &Option<Frame>, annotation: &Annotation) -> Kind {
         About::Document => Kind::Document,
         About::Element(css) => Kind::Element {
             css: css.to_string(),
-            what: frame
-                .as_ref()
-                .and_then(|f| dom::find(&f.document, css))
-                .map_or_else(|| css.to_string(), |element| dom::describe(&element)),
+            what: what_in_frame(frame, css),
+        },
+        About::Region(css, region) => Kind::Region {
+            css: css.to_string(),
+            region,
+            what: what_in_frame(frame, css),
         },
         About::Text | About::Other => Kind::Text,
+    }
+}
+
+/// What the element `css` selects is to a reader, `figure #fig-1`, or its
+/// selector when it is not there.
+fn what_in_frame(frame: &Option<Frame>, css: &str) -> String {
+    frame
+        .as_ref()
+        .and_then(|f| dom::find(&f.document, css))
+        .map_or_else(|| css.to_string(), |element| dom::describe(&element))
+}
+
+/// A box over each region commented on, in its annotation's colour, or in
+/// the focus's while it is in focus: drawn over the frame, since nothing in
+/// CSS outlines part of an image. Clipped to the frame, and transparent to
+/// the pointer, whose clicks the frame hit-tests (`Ui::pointer`).
+#[component]
+fn Regions() -> impl IntoView {
+    let ui = expect_context::<Ui>();
+    view! {
+        <div class="regions">
+            {move || {
+                ui.tick.track();
+                let mut focused = ui.flash.get();
+                if let Overlay::Popover { ids, .. } = ui.overlay.get() {
+                    focused.extend(ids);
+                }
+                ui.regions_of(None)
+                    .into_iter()
+                    .filter_map(|(id, css, region, colour)| {
+                        let rect = ui.region_rect(&css, region)?;
+                        let focus = focused.contains(&id);
+                        let paint = colour.shades()[0];
+                        let deepest = *colour.shades().last()?;
+                        let [r, g, b] = paint.rgb;
+                        let frame = if focus {
+                            dom::FOCUS_FRAME.to_string()
+                        } else {
+                            let [r, g, b] = deepest
+                                .over_white()
+                                .map(|channel| (channel * 255.0).round() as u8);
+                            format!("rgb({r} {g} {b})")
+                        };
+                        let fill = if focus {
+                            "rgb(28 28 36 / 0.12)".to_string()
+                        } else {
+                            format!("rgb({r} {g} {b} / 0.22)")
+                        };
+                        Some(
+                            view! {
+                                <div
+                                    class="region"
+                                    class:focus=focus
+                                    data-id=id
+                                    style:left=format!("{}px", rect.left)
+                                    style:top=format!("{}px", rect.top)
+                                    style:width=format!("{}px", rect.right - rect.left)
+                                    style:height=format!("{}px", rect.bottom - rect.top)
+                                    style:border-color=frame
+                                    style:background-color=fill
+                                ></div>
+                            },
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            }}
+        </div>
     }
 }
 
@@ -273,6 +358,8 @@ pub enum Editing {
     Existing(String),
     /// A comment on the element this CSS selector selects.
     NewElement(String),
+    /// A comment on a region of the image this CSS selector selects.
+    NewRegion(String, Region),
     /// A note on the whole document.
     NewDocument,
 }
@@ -351,12 +438,33 @@ pub struct Ui {
     /// Whether an element of the document is being picked to comment on
     /// (`picker.rs`).
     pub picking: RwSignal<bool>,
-    /// What the element under the pointer is, and its box, while picking.
-    pub hovered: RwSignal<Option<(String, Rect)>>,
+    /// The element under the pointer while picking: what it is, and its
+    /// box.
+    pub hovered: RwSignal<Option<Hovered>>,
     /// That element.
     candidate: StoredValue<Option<web_sys::Element>, LocalStorage>,
     /// The elements climbed from with ↑, to come back down to.
     trail: StoredValue<Vec<web_sys::Element>, LocalStorage>,
+    /// What a region is being drawn on, and where the drawing began.
+    drawing: StoredValue<Option<Drawing>, LocalStorage>,
+    /// The rectangle drawn so far, in the frame's viewport.
+    pub drawn: RwSignal<Option<Rect>>,
+    /// The click that ends a drawing takes nothing.
+    swallow: StoredValue<bool>,
+}
+
+/// What a region is being drawn on, and where in the frame's viewport the
+/// drawing began.
+type Drawing = (web_sys::Element, (f64, f64));
+
+/// The element under the pointer while picking, as its label shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hovered {
+    /// Its tag, and its id or first class: `figure#fig-1`.
+    pub name: String,
+    pub rect: Rect,
+    /// Whether a region of it can be drawn.
+    pub drawable: bool,
 }
 
 impl Ui {
@@ -447,6 +555,9 @@ impl Ui {
             hovered: RwSignal::new(None),
             candidate: StoredValue::new_local(None),
             trail: StoredValue::new_local(Vec::new()),
+            drawing: StoredValue::new_local(None),
+            drawn: RwSignal::new(None),
+            swallow: StoredValue::new(false),
         }
     }
 
@@ -479,6 +590,37 @@ impl Ui {
                     _ => None,
                 })
                 .collect()
+        })
+    }
+
+    /// The regions commented on, of the annotations with these ids: each
+    /// annotation's id, its image's selector, the region, and its colour.
+    pub fn regions_of(&self, ids: Option<&[String]>) -> Vec<(String, String, Region, Colour)> {
+        self.views.with(|views| {
+            views
+                .iter()
+                .filter(|view| view.unanchored.is_none())
+                .filter(|view| ids.is_none_or(|ids| ids.contains(&view.id)))
+                .filter_map(|view| match &view.kind {
+                    Kind::Region { css, region, .. } => {
+                        Some((view.id.clone(), css.clone(), *region, view.colour))
+                    }
+                    _ => None,
+                })
+                .collect()
+        })
+    }
+
+    /// Where `region` of the image `css` selects lies, in the frame's
+    /// viewport.
+    pub fn region_rect(&self, css: &str, region: Region) -> Option<Rect> {
+        self.frame.with_value(|frame| {
+            let f = frame.as_ref()?;
+            let element = dom::find(&f.document, css)?;
+            Some(dom::region_rect(
+                dom::content_rect(&f.window, &element),
+                region,
+            ))
         })
     }
 
@@ -709,19 +851,26 @@ impl Ui {
             // never hears either.
             Listener::new(&document, "pointerdown", move |event| {
                 close_menus(None);
-                // Picking, a press selects no text.
+                ui.swallow.set_value(false);
+                // Picking, a press selects no text, and may begin a region.
                 if ui.picking.get_untracked() {
                     event.prevent_default();
+                    picker::pressed(&ui, &event);
                 } else {
                     ui.pressing.set_value(true);
                 }
             }),
-            // Picking an element: the one under the pointer is outlined, and
-            // a click takes it (`picker.rs`).
+            // Picking an element: the one under the pointer is outlined, a
+            // click takes it, and a drag on an image draws a region of it
+            // (`picker.rs`).
             Listener::new(&document, "pointermove", move |event| {
                 if ui.picking.get_untracked() {
-                    let pointer: &web_sys::MouseEvent = event.unchecked_ref();
-                    ui.point(f64::from(pointer.client_x()), f64::from(pointer.client_y()));
+                    picker::moved(&ui, &event);
+                }
+            }),
+            Listener::new(&document, "dragstart", move |event| {
+                if ui.picking.get_untracked() {
+                    event.prevent_default();
                 }
             }),
             Listener::new(&document, "click", move |event| {
@@ -744,6 +893,7 @@ impl Ui {
             Listener::new(&document, "pointerup", move |event| {
                 ui.pressing.set_value(false);
                 if ui.picking.get_untracked() {
+                    picker::released(&ui, &event);
                     return;
                 }
                 let pointer: &web_sys::MouseEvent = event.unchecked_ref();
@@ -843,7 +993,10 @@ impl Ui {
             _ if unchanged => overlay.clone(),
             Overlay::None
             | Overlay::Editor(
-                Editing::Existing(_) | Editing::NewElement(_) | Editing::NewDocument,
+                Editing::Existing(_)
+                | Editing::NewElement(_)
+                | Editing::NewRegion(..)
+                | Editing::NewDocument,
             ) => overlay.clone(),
             Overlay::Menu(span) => follow(span).map_or(Overlay::None, Overlay::Menu),
             Overlay::Popover {
@@ -920,15 +1073,18 @@ impl Ui {
             }),
             None => Vec::new(),
         };
-        // The elements commented on that the point is inside, innermost
-        // first.
-        let mut around: Vec<(f64, String, String)> = self.frame.with_value(|frame| {
+        // The elements and regions commented on that the point is inside,
+        // innermost first: a region before the image it is of.
+        let mut around: Vec<(f64, String, Anchor)> = self.frame.with_value(|frame| {
             let Some(f) = frame.as_ref() else {
                 return Vec::new();
             };
             let Some(under) = f.document.element_from_point(x as f32, y as f32) else {
                 return Vec::new();
             };
+            let area = |rect: Rect| (rect.right - rect.left) * (rect.bottom - rect.top);
+            let inside =
+                |rect: Rect| rect.left <= x && x <= rect.right && rect.top <= y && y <= rect.bottom;
             self.views.with_untracked(|views| {
                 views
                     .iter()
@@ -938,8 +1094,19 @@ impl Ui {
                             let element = dom::find(&f.document, css)?;
                             element.contains(Some(&under)).then(|| {
                                 let rect = dom::rect_of(&element);
-                                let area = (rect.right - rect.left) * (rect.bottom - rect.top);
-                                (area, view.id.clone(), css.clone())
+                                (area(rect), view.id.clone(), Anchor::Element(css.clone()))
+                            })
+                        }
+                        Kind::Region { css, region, .. } => {
+                            let element = dom::find(&f.document, css)?;
+                            let rect =
+                                dom::region_rect(dom::content_rect(&f.window, &element), *region);
+                            inside(rect).then(|| {
+                                (
+                                    area(rect),
+                                    view.id.clone(),
+                                    Anchor::Region(css.clone(), *region),
+                                )
                             })
                         }
                         _ => None,
@@ -950,7 +1117,7 @@ impl Ui {
         around.sort_by(|a, b| a.0.total_cmp(&b.0));
         let anchor = match (at, around.first()) {
             (Some(at), _) if !ids.is_empty() => Some(Anchor::Text(at)),
-            (_, Some((_, _, css))) => Some(Anchor::Element(css.clone())),
+            (_, Some((_, _, anchor))) => Some(anchor.clone()),
             _ => None,
         };
         ids.extend(around.into_iter().map(|(_, id, _)| id));
@@ -1053,6 +1220,17 @@ impl Ui {
                         reading.source.clone(),
                         reading.identity.modified.clone(),
                         css,
+                    );
+                    self.make(target, &draft);
+                }
+            }
+            Overlay::Editor(Editing::NewRegion(css, region)) => {
+                if let Some(reading) = self.reading.get_untracked() {
+                    let target = SpecificResource::region(
+                        reading.source.clone(),
+                        reading.identity.modified.clone(),
+                        css,
+                        region,
                     );
                     self.make(target, &draft);
                 }
@@ -1186,7 +1364,7 @@ impl Ui {
             };
             match &anchor {
                 Anchor::Text(span) => f.page.scroll_to(&f.document, *span),
-                Anchor::Element(css) => {
+                Anchor::Element(css) | Anchor::Region(css, _) => {
                     if let Some(element) = dom::find(&f.document, css) {
                         let options = web_sys::ScrollIntoViewOptions::new();
                         options.set_block(web_sys::ScrollLogicalPosition::Center);
@@ -1529,17 +1707,38 @@ pub fn App() -> impl IntoView {
                     }
                 />
                 {move || (!ui.choices.with(Vec::is_empty)).then(|| view! { <folder::Chooser /> })}
+                <Regions />
+                {move || {
+                    ui.drawn
+                        .get()
+                        .map(|rect| {
+                            view! {
+                                <div
+                                    class="drawn"
+                                    style:left=format!("{}px", rect.left)
+                                    style:top=format!("{}px", rect.top)
+                                    style:width=format!("{}px", rect.right - rect.left)
+                                    style:height=format!("{}px", rect.bottom - rect.top)
+                                ></div>
+                            }
+                        })
+                }}
                 {move || {
                     ui.hovered
                         .get()
-                        .map(|(label, rect)| {
+                        .map(|hovered| {
                             view! {
                                 <div
                                     class="pick-label"
-                                    style:left=format!("{}px", rect.left.max(0.0))
-                                    style:top=format!("{}px", (rect.top - 26.0).max(0.0))
+                                    style:left=format!("{}px", hovered.rect.left.max(0.0))
+                                    style:top=format!("{}px", (hovered.rect.top - 26.0).max(0.0))
                                 >
-                                    {label}
+                                    <span class="name">{hovered.name}</span>
+                                    {hovered
+                                        .drawable
+                                        .then(|| {
+                                            view! { <span class="pick-hint">"drag for a region"</span> }
+                                        })}
                                 </div>
                             }
                         })

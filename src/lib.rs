@@ -39,9 +39,13 @@
 
 pub mod model;
 pub use model::{
-    About, Agent, AgentRef, Annotation, Body, CssSelector, OneOrMany, Selector, SpecificResource,
-    State, Target, TextPositionSelector, TextQuoteSelector, TextualBody, TimeState,
+    About, Agent, AgentRef, Annotation, Body, CssSelector, FragmentSelector, OneOrMany, Selector,
+    SpecificResource, State, Target, TextPositionSelector, TextQuoteSelector, TextualBody,
+    TimeState,
 };
+
+pub mod region;
+pub use region::{MEDIA_FRAGMENTS, Region};
 
 pub mod projection;
 pub use projection::{Projection, Span, coverage, coverage_with};

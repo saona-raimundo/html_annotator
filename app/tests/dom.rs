@@ -10,7 +10,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use html_annotator::{Colour, Span, select};
+use html_annotator::{Colour, Region, Span, select};
 use html_annotator_app::dom::{self, Layer, Listener, Notation, Page, Painter, Shade};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
@@ -1343,4 +1343,38 @@ async fn an_element_commented_on_has_a_margin_in_its_colour() {
     painter.mark_elements(Layer::Annotations, &[]).unwrap();
     assert!(!figure.has_attribute(Layer::Annotations.element_attribute()));
     assert_eq!(outline("outline-style"), "none");
+}
+
+#[wasm_bindgen_test]
+async fn a_region_is_in_percent_of_what_an_image_shows() {
+    let f = Fixture::body(
+        "<img style='position:absolute;left:100px;top:100px;width:200px;height:100px;\
+         border:5px solid;padding:5px'><figure><p>Not an image</p></figure>",
+    )
+    .await;
+    let image = f.element("img", 0);
+    // Within its border and padding.
+    let content = dom::content_rect(&f.window, &image);
+    let rect = |left, top, right, bottom| dom::Rect {
+        left,
+        top,
+        right,
+        bottom,
+    };
+    assert_eq!(content, rect(110.0, 110.0, 310.0, 210.0));
+    let region = dom::region_between(content, (160.0, 135.0), (260.0, 185.0)).unwrap();
+    assert_eq!(region, Region::new(25, 25, 50, 50).unwrap());
+    assert_eq!(
+        dom::region_rect(content, region),
+        rect(160.0, 135.0, 260.0, 185.0)
+    );
+    // Drawn from the far corner and past the edges: clipped to the image.
+    assert_eq!(
+        dom::region_between(content, (400.0, 300.0), (260.0, 160.0)),
+        Region::new(75, 50, 25, 50)
+    );
+    // Off it: no region.
+    assert_eq!(dom::region_between(content, (0.0, 0.0), (50.0, 50.0)), None);
+    assert!(dom::drawable(&image));
+    assert!(!dom::drawable(&f.element("figure", 0)));
 }

@@ -2650,15 +2650,16 @@ fn middle_of(document: &Document, selector: &str) -> (f64, f64) {
     )
 }
 
-/// A mouse event `kind` at `(x, y)` of the frame.
-fn mouse(document: &Document, kind: &str, x: f64, y: f64) {
+/// A mouse event `kind` at `(x, y)` of the frame; whether nothing cancelled
+/// it.
+fn mouse(document: &Document, kind: &str, x: f64, y: f64) -> bool {
     let init = web_sys::MouseEventInit::new();
     init.set_bubbles(true);
     init.set_cancelable(true);
     init.set_client_x(x as i32);
     init.set_client_y(y as i32);
     let event = web_sys::MouseEvent::new_with_mouse_event_init_dict(kind, &init).unwrap();
-    document.dispatch_event(&event).unwrap();
+    document.dispatch_event(&event).unwrap()
 }
 
 fn picking(app: &Mounted<impl Sized>, document: &Document) -> bool {
@@ -2701,22 +2702,39 @@ async fn an_element_is_picked_and_commented_on() {
     })
     .await;
     until("its name", || {
-        app.has(".pick-label") && app.text(".pick-label") == "img"
+        app.has(".pick-label") && app.text(".pick-label .name") == "img"
     })
     .await;
+    // A region of an image can be drawn: the label says so, as readably as
+    // it names the image.
+    assert_eq!(app.text(".pick-label .pick-hint"), "drag for a region");
+    let colour = |selector: &str| {
+        web_sys::window()
+            .unwrap()
+            .get_computed_style(&app.find(selector))
+            .unwrap()
+            .unwrap()
+            .get_property_value("color")
+            .unwrap()
+    };
+    assert_eq!(
+        colour(".pick-label .pick-hint"),
+        colour(".pick-label .name")
+    );
     // ↑ climbs to the figure, ↓ comes back down.
     let body: web_sys::EventTarget = document.body().unwrap().into();
     key(&body, "ArrowUp");
     until("the figure", || {
-        app.text(".pick-label") == "figure#fig-plot"
+        app.text(".pick-label .name") == "figure#fig-plot"
     })
     .await;
     assert!(!image.has_attribute("data-html-annotator-pick"));
+    assert!(!app.has(".pick-label .pick-hint"));
     key(&body, "ArrowDown");
-    until("the image again", || app.text(".pick-label") == "img").await;
+    until("the image again", || app.text(".pick-label .name") == "img").await;
     key(&body, "ArrowUp");
     until("the figure again", || {
-        app.text(".pick-label") == "figure#fig-plot"
+        app.text(".pick-label .name") == "figure#fig-plot"
     })
     .await;
     // A click takes it, and the editor opens on it.
@@ -2785,10 +2803,18 @@ async fn e_picks_escape_gives_up_and_a_tap_takes_what_is_under_it() {
     // On touch nothing hovers: the tap alone takes the element under it.
     key(&body, "e");
     until("picking again", || picking(&app, &document)).await;
+    // A tap, which may wobble a pixel or two: no region.
     let (x, y) = middle_of(&document, "img");
-    mouse(&document, "click", x, y);
+    mouse(&document, "pointerdown", x, y);
+    mouse(&document, "pointermove", x + 2.0, y + 2.0);
+    mouse(&document, "pointerup", x + 2.0, y + 2.0);
+    mouse(&document, "click", x + 2.0, y + 2.0);
     until("the editor", || app.has(".overlay.editor textarea")).await;
     assert!(app.text(".overlay.editor").contains("image"));
+    assert!(
+        app.text(".overlay.editor")
+            .contains("Comment on an element")
+    );
     app.press(".overlay.editor", "Cancel");
     forget_everything();
 }
@@ -2880,14 +2906,170 @@ async fn a_drawing_is_picked_whole() {
     let (x, y) = middle_of(&document, "#fig-chart rect");
     mouse(&document, "pointermove", x, y);
     until("the drawing", || {
-        app.has(".pick-label") && app.text(".pick-label") == "svg.chart"
+        app.has(".pick-label") && app.text(".pick-label .name") == "svg.chart"
     })
     .await;
     key(&body, "ArrowUp");
     until("its figure", || {
-        app.text(".pick-label") == "figure#fig-chart"
+        app.text(".pick-label .name") == "figure#fig-chart"
     })
     .await;
     key(&body, "Escape");
+    forget_everything();
+}
+
+// --------------------------------------------------- a region of an image
+
+/// An image at a known place, with a border and padding: what it shows is
+/// 200 by 100 pixels from (110, 110) of the frame.
+const REGIONS: &str = "<!doctype html><html><head><meta charset=utf-8><title>Regions</title>\
+<style>body{margin:0} #plot{position:absolute;left:100px;top:100px;width:200px;height:100px;\
+border:5px solid #888;padding:5px;background:#ddd}</style></head>\
+<body><h2>Plots</h2><p>Text before.</p>\
+<img id=\"plot\" alt=\"A plot\" src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='100'/%3E\">\
+</body></html>";
+
+/// The box `selector` draws in the app, in the frame's viewport.
+fn in_frame(app: &Mounted<impl Sized>, selector: &str) -> (f64, f64, f64, f64) {
+    let frame = app.find("iframe").get_bounding_client_rect();
+    let rect = app.find(selector).get_bounding_client_rect();
+    (
+        rect.left() - frame.left(),
+        rect.top() - frame.top(),
+        rect.width(),
+        rect.height(),
+    )
+}
+
+#[wasm_bindgen_test]
+async fn a_region_of_an_image_is_drawn_and_commented_on() {
+    capture_downloads();
+    let app = mount().await;
+    let (window, document) = app.open("regions.html", REGIONS).await;
+    let body: web_sys::EventTarget = document.body().unwrap().into();
+    key(&body, "e");
+    until("picking", || picking(&app, &document)).await;
+    // From a quarter of what the image shows to three quarters, as a drag.
+    mouse(&document, "pointermove", 160.0, 135.0);
+    until("the image", || app.has(".pick-label .pick-hint")).await;
+    mouse(&document, "pointerdown", 160.0, 135.0);
+    mouse(&document, "pointermove", 200.0, 160.0);
+    until("the rectangle", || app.has(".drawn")).await;
+    assert_eq!(in_frame(&app, ".drawn"), (160.0, 135.0, 40.0, 25.0));
+    mouse(&document, "pointermove", 260.0, 185.0);
+    mouse(&document, "pointerup", 260.0, 185.0);
+    // The click that ends it takes nothing more: not the whole image, nor
+    // a link round it.
+    assert!(!mouse(&document, "click", 260.0, 185.0));
+    until("the editor", || app.has(".overlay.editor textarea")).await;
+    assert!(!app.has(".drawn"));
+    assert!(!picking(&app, &document));
+    let editor = app.text(".overlay.editor");
+    assert!(editor.contains("Comment on a region"), "{editor}");
+    assert!(
+        editor.contains("image #plot, 25–75% across, 25–75% down"),
+        "{editor}"
+    );
+    app.type_comment("This bump is noise.");
+    app.press(".overlay.editor", "Save");
+    until("the entry", || app.count(".sidebar .entry") == 1).await;
+    assert_eq!(
+        app.text(".sidebar .entry .badge.about"),
+        "region of image #plot"
+    );
+    assert_eq!(
+        app.text(".sidebar .entry blockquote"),
+        "image #plot, 25–75% across, 25–75% down"
+    );
+    // A box over the region, in the comment's colour; no margin round the
+    // whole image.
+    until("its box", || app.count(".regions .region") == 1).await;
+    assert_eq!(
+        in_frame(&app, ".regions .region"),
+        (160.0, 135.0, 100.0, 50.0)
+    );
+    let image = document.get_element_by_id("plot").unwrap();
+    assert!(!image.has_attribute("data-html-annotator-element"));
+    let border = || {
+        let style = web_sys::window()
+            .unwrap()
+            .get_computed_style(&app.find(".regions .region"))
+            .unwrap()
+            .unwrap();
+        style.get_property_value("border-top-color").unwrap()
+    };
+    assert_ne!(border(), "rgb(28, 28, 36)");
+    // A click in the region reads the comment, the box in focus; one on the
+    // image beside it, nothing.
+    window
+        .get_selection()
+        .unwrap()
+        .unwrap()
+        .remove_all_ranges()
+        .unwrap();
+    release(&document, 210.0, 160.0);
+    until("the popover", || {
+        app.has(".overlay.popover")
+            && app.text(".overlay.popover .comment") == "This bump is noise."
+    })
+    .await;
+    until("in focus", || app.has(".regions .region.focus")).await;
+    assert_eq!(border(), "rgb(28, 28, 36)");
+    release(&document, 280.0, 200.0);
+    until("closed", || {
+        !app.has(".overlay.popover") && !app.has(".regions .region.focus")
+    })
+    .await;
+    // Written as the image's CSS selector refined by a media fragment.
+    app.press(".export", "W3C annotations (.jsonld)");
+    let (_, exported) = last_download().expect("a download");
+    let exported: serde_json::Value = serde_json::from_str(&exported).unwrap();
+    assert_eq!(
+        exported["first"]["items"][0]["target"]["selector"],
+        serde_json::json!([{
+            "type": "CssSelector",
+            "value": "#plot",
+            "refinedBy": {
+                "type": "FragmentSelector",
+                "conformsTo": "http://www.w3.org/TR/media-frags/",
+                "value": "xywh=percent:25,25,50,50"
+            }
+        }])
+    );
+    // And in Markdown by the image and where it lies in it.
+    app.press(".export", "Markdown (.md)");
+    let (_, markdown) = last_download().expect("a download");
+    assert!(
+        markdown.contains("> `#plot`, 25–75% across, 25–75% down\n\nThis bump is noise."),
+        "{markdown}"
+    );
+    // Opened again, it is found again.
+    app.open("regions.html", REGIONS).await;
+    until("found again", || {
+        app.count(".sidebar .entry") == 1 && app.count(".regions .region") == 1
+    })
+    .await;
+    forget_everything();
+}
+
+#[wasm_bindgen_test]
+async fn escape_gives_up_a_region_half_drawn() {
+    let app = mount().await;
+    let (_, document) = app.open("regions.html", REGIONS).await;
+    let body: web_sys::EventTarget = document.body().unwrap().into();
+    key(&body, "e");
+    until("picking", || picking(&app, &document)).await;
+    mouse(&document, "pointerdown", 160.0, 135.0);
+    mouse(&document, "pointermove", 220.0, 170.0);
+    until("the rectangle", || app.has(".drawn")).await;
+    key(&body, "Escape");
+    until("given up", || {
+        !picking(&app, &document) && !app.has(".drawn")
+    })
+    .await;
+    // Lifted afterwards, the pointer takes nothing.
+    mouse(&document, "pointerup", 220.0, 170.0);
+    mouse(&document, "click", 220.0, 170.0);
+    assert!(!app.has(".overlay.editor"));
     forget_everything();
 }
