@@ -18,8 +18,9 @@
 const CACHE = "html-annotator-1";
 
 /// Trunk's names for a build's script and WebAssembly: replaced, not
-/// updated, by the next build.
-const BUILT = /-[0-9a-f]{16}(_bg)?\.(js|wasm)$/;
+/// updated, by the next build. Their hash is in hex without leading zeros,
+/// so one build in sixteen has fewer than sixteen digits.
+const BUILT = /-[0-9a-f]{1,16}(_bg)?\.(js|wasm)$/;
 
 self.addEventListener("install", (event) => {
     event.waitUntil(keepShell().then(() => self.skipWaiting()));

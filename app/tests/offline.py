@@ -159,13 +159,12 @@ def built(dist):
     return script, script.removesuffix(".js") + "_bg.wasm"
 
 
-def rebuilt(dist, into):
-    """`dist` as the next build would be: the same files, but the script
-    and WebAssembly under other names, as trunk names them by their hash."""
+def rebuilt(dist, into, new):
+    """`dist` as another build would be: the same files, but the script and
+    WebAssembly named by the hash `new`, as trunk names them by theirs."""
     shutil.copytree(dist, into, dirs_exist_ok=True)
     script, module = built(into)
     old = script.removeprefix("html_annotator_app-").removesuffix(".js")
-    new = "0123456789abcdef" if old != "0123456789abcdef" else "fedcba9876543210"
     (into / script).rename(into / script.replace(old, new))
     (into / module).rename(into / module.replace(old, new))
     page = into / "index.html"
@@ -174,12 +173,17 @@ def rebuilt(dist, into):
 
 
 def main():
-    dist = Path(sys.argv[1]).resolve()
-    script, module = built(dist)
+    source = Path(sys.argv[1]).resolve()
     port = free_port()
     app = f"http://127.0.0.1:{port}/"
     browser = Browser()
+    first = tempfile.TemporaryDirectory()
     try:
+        # Trunk writes a build's hash in hex with no leading zeros, so one
+        # in sixteen has fewer than sixteen digits: the build served first
+        # here has fifteen, and the deploy must still forget it.
+        dist = rebuilt(source, Path(first.name), "123456789abcdef")
+        script, module = built(dist)
         server = Server(dist, port)
         browser.go(app)
         found = browser.run(KEPT)
@@ -198,7 +202,7 @@ def main():
         expect(browser.run(STARTED), "with the server gone, the app starts from what was kept")
 
         with tempfile.TemporaryDirectory() as other:
-            next_build = rebuilt(dist, Path(other))
+            next_build = rebuilt(dist, Path(other), "0123456789abcdef")
             server = Server(next_build, port)
             browser.go(app)
             kept = set(browser.run(KEPT).get("kept", []))
@@ -217,6 +221,7 @@ def main():
         sys.exit(1)
     finally:
         browser.close()
+        first.cleanup()
 
 
 if __name__ == "__main__":

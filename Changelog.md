@@ -8,6 +8,11 @@ Also, we try to adhere to the [Conventional Commits specification](https://www.c
 
 ## Unreleased
 
+- Fixed: after a deploy, the service worker forgot the old build's script
+  and WebAssembly only when trunk had named them by a hash of sixteen
+  digits. Trunk writes it without leading zeros, so one build in sixteen
+  has fewer, and its files were kept for good. The offline check now
+  starts from such a build every time.
 - The menu after a selection is two icons in a pill, a speech bubble to
   comment and a highlighter to highlight, each with a tip saying which,
   where it was two worded buttons.
