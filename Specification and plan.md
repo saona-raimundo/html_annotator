@@ -1,6 +1,6 @@
 # HTML annotator: specification and plan
 
-*Working name. Draft, 2026-10-11; revised 2026-12-13 after a conformance review against the W3C Recommendation and narrowing math to MathML, and 2026-12-14 after the first review, so that part of a formula can be quoted.*
+*Draft, 2026-10-11; revised 2026-12-13 after a conformance review against the W3C Recommendation and narrowing math to MathML, 2026-12-14 after the first review, so that part of a formula can be quoted, and 2026-12-15 for version 0.1.0, which settles the open decisions and takes in the stretch goals.*
 
 ## Summary
 
@@ -16,7 +16,7 @@ It is the HTML sibling of `pdf_annotation_extractor`. That tool extracts annotat
 | Local and offline | No network requests after the page loads. Documents and annotations never leave the machine. |
 | Native W3C model | Annotations are stored, imported and exported in the W3C Web Annotation Data Model (2017 Recommendation). No internal model that needs an adapter. |
 
-Every feature below maps onto standard constructs. The one place v1 knowingly bends the Recommendation is the fallback `target.source` for documents without a canonical URL (see Open decisions), because a local file has no dereferenceable IRI.
+Every feature below maps onto standard constructs. The one place v1 knowingly bends the Recommendation is the fallback `target.source` for documents without a canonical URL (see Decisions that were open), because a local file has no dereferenceable IRI.
 
 ## Functional scope (v1)
 
@@ -30,7 +30,7 @@ Every feature below maps onto standard constructs. The one place v1 knowingly be
 | F6 | Human-readable export | Markdown in the style of `pdf_annotation_extractor`'s renderer, with copy and download. Math in quotes appears as TeX. |
 | F7 | Import | Loads a JSON-LD file (a single annotation, an array, or a collection), re-anchors it, and merges by `id`. A collaborator's notes can be layered onto your own this way. |
 
-Not in v1: threaded replies, real-time collaboration, PDF or image targets, annotation tags or colours, any server sync, and math rendered by MathJax or KaTeX. Such documents still open, but their math gets no special handling; v1 supports math only as native MathML (see Math below).
+Not in v1: threaded replies, real-time collaboration, PDF or image targets, annotation tags or colours, and any server sync. Math rendered by MathJax or KaTeX was to be left out too, with math supported only as native MathML; the stretch goals of phase 6 brought both in, and 0.1.0 has them (see Math below).
 
 ## Data model
 
@@ -106,7 +106,7 @@ Tools that count every Text node, script contents included, will compute differe
 
 ### Math (MathML)
 
-v1 supports math only as native MathML, as produced by Quarto’s `html-math-method: mathml`. The browser renders it without scripts.
+The rules below are written for native MathML, as produced by Quarto’s `html-math-method: mathml`, which the browser renders without scripts; v1 was planned around it alone. Since phase 6 three more kinds of formula are read: those typeset by KaTeX, those typeset by MathJax 3 or 4, and TeX that no script typeset, as Quarto leaves it for MathJax. Each of them is atomic, highlighted whole and exported as TeX; only in native MathML can a quote hold part of a formula.
 
 - **Only rendered math counts as text.** MathML Core renders just the first child of `<semantics>`, so the projection skips `<annotation>` and `<annotation-xml>`. Otherwise every quote spanning a formula would also contain its hidden TeX source.
 - **A quote holds whole formulas, or part of one.** A selection that starts and ends inside one `<math>` element quotes that part of it, so that a reader can comment on the summand of a sum. It takes whole tokens (`<mi>`, `<mn>`, `<mo>`, `<mtext>`, `<ms>`): a boundary inside one moves out to its edge, since no quote should hold half of `sin` or of a number, and a selection that takes every token takes the whole formula. A selection that starts or ends inside a `<math>` element and reaches outside it widens to the whole element, so no quote holds prose and half a formula. This is the principle of `/ActualText` atomicity in `pdf_annotation_extractor`, applied to tokens within a formula and to formulas within prose.
@@ -181,7 +181,7 @@ The alternative is TypeScript with `@annotator/dom` from Apache Annotator, which
 |---|---|
 | Rendering sandbox | The iframe uses `srcdoc` with `sandbox="allow-same-origin"` and no `allow-scripts`: the app can read and highlight the DOM, and the page’s own scripts never run. MathML needs no scripts, so this is the default. A “Run page scripts” toggle, off by default, adds `allow-scripts` for interactive extras such as tabsets; with both flags set, page scripts can reach the app, so it is for trusted files only. Everything is driven from outside the iframe: selection listeners, the iframe’s highlight registry and an injected `::highlight()` stylesheet. |
 | Self-contained input | A single picked file cannot load its sibling `*_files/` folder. Ask collaborators for `embed-resources: true`, or use SingleFile saves. Opening a whole folder is a stretch goal. |
-| Math | Settled for v1 by supporting MathML only (see Math above). Still to confirm in phase 0: that Quarto’s MathML output carries the TeX annotation, and whether `::highlight()` paints MathML text. |
+| Math | Native MathML first (see Math above), with KaTeX and MathJax added in phase 6. Phase 0 confirmed that Quarto’s MathML output carries the TeX annotation, and found that neither engine paints `::highlight()` correctly on stretchy operators, so formulas are marked rather than highlighted (`escalations/mathml-highlight`). |
 | Highlight API | Enabled by default in Firefox since 140 (June 2025), and supported in Chrome and Safari. Firefox does not yet support `text-decoration` or `text-shadow` on highlights, so use `background-color` only. In `web-sys` the bindings may require the `web_sys_unstable_apis` cfg, which touches the `-D warnings` and MSRV jobs; a small `wasm-bindgen` extern block avoids that. Fallback for prose: wrapping ranges in `<mark>`. |
 | Late DOM changes | With scripts off, the DOM is static after `load`, so v1 needs no re-anchoring. `MutationObserver` re-anchoring becomes a stretch goal tied to the “Run page scripts” toggle. |
 | Offline use | Trunk output needs HTTP for `.wasm`, so it won't run from `file://`. The GitHub Pages copy works offline only after a first visit with a service worker, which is a stretch goal. |
@@ -213,7 +213,11 @@ Estimates are in focused working days.
 
 Phase 0 is the gate for the DOM layer. If the sandbox or highlighting checks fail, revisit the rendering approach (for example, a shadow-DOM container instead of the iframe) before phase 2; the core crate in phase 1 doesn’t depend on it.
 
-## Open decisions
+All seven phases are done. Version 0.1.0 has them, the stretch goals included, with the changes the first review asked for.
 
-1. **`target.source` for local files.** Proposed: the document’s canonical URL when it declares one (collaborators can set Quarto’s `canonical-url` to the published address), otherwise an RFC 6920 hash IRI of the file bytes, `ni:///sha-256;…`. The first draft’s `urn:sha256:` isn’t a registered URN namespace, whereas `ni:` is standardised for exactly this. The fallback is the one knowing departure from the REC, which treats a Target as an External Web Resource dereferenceable from its IRI; a local file has no such IRI. Still open: hash the bytes, or the text projection, which survives cosmetic re-renders.
-2. **Tool name and repository.** Standalone repo, or a sibling crate next to `pdf_annotation_extractor`.
+## Decisions that were open
+
+Both were settled for version 0.1.0.
+
+1. **`target.source` for local files.** The document’s canonical URL when it declares one (collaborators can set Quarto’s `canonical-url` to the published address), otherwise an RFC 6920 hash IRI of the file’s bytes, `ni:///sha-256;…`. The first draft’s `urn:sha256:` isn’t a registered URN namespace, whereas `ni:` is standardised for exactly this. The fallback is the one knowing departure from the REC, which treats a Target as an External Web Resource dereferenceable from its IRI; a local file has no such IRI. The hash is of the bytes, not of the text projection, though only the projection survives cosmetic re-renders. An `ni:` IRI names a resource by a digest of its content, and a digest of the projection would name text that no file holds, so the IRI could not be checked against the file. Annotations saved inside the HTML rely on the bytes too: taking them out gives back the bytes that were annotated, and with them the same IRI. The cost falls on a re-render that changes the bytes but not the text: it is another document, its annotations anchor by their quotes and are marked as made on another version, and what the browser kept for the old file comes over by export and import.
+2. **Tool name and repository.** The name is HTML annotator, and the repository its own, [saona-raimundo/html_annotator](https://github.com/saona-raimundo/html_annotator), rather than a crate beside `pdf_annotation_extractor`. The name is written into what readers keep, which is why it had to be settled before a release: the `generator` of every annotation, the `id` that marks annotations inside a saved HTML file, and the keys under which the browser keeps annotations and settings.

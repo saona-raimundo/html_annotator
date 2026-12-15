@@ -32,10 +32,12 @@ with selection colours, not a leftover selection.
 
 Nothing upstream can be waited for. The specification's fallback applies, and
 since phase 2 it is what `Painter::paint` in `app/src/dom.rs` does: a formula
-that a highlight touches gets an attribute that styles its children, and the
-highlight ranges skip it. Atomicity makes this straightforward, since a quote
-never holds part of a formula. Checked in Chromium 152 and Firefox 162: one
-box around each formula, operators included.
+that a highlight covers gets an attribute that styles its children, and the
+highlight ranges skip it. Checked in Chromium 152 and Firefox 162: one box
+around each formula, operators included. Since the first review a quote can
+hold part of a MathML formula, the summand of a sum say; then the largest
+elements the part covers get the attribute, `<msub>` rather than its base and
+script, so that the part shows as a few boxes rather than one per glyph.
 
 If both engines are fixed, the attribute can go, and formulas can be
 highlighted like the prose around them.

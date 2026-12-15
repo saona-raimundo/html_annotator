@@ -1,10 +1,10 @@
 //! RFC 6920 named-information IRIs, the `target.source` of a local file.
 //!
 //! A file picked from disk has no dereferenceable IRI, and that is the one
-//! place this tool knowingly bends the REC (see the specification, *Open
-//! decisions*). `urn:sha256:` was the first draft's choice, but it is not a
-//! registered URN namespace; `ni:` is standardised for exactly this, naming a
-//! resource by a hash of its content.
+//! place this tool knowingly bends the REC (see the specification,
+//! *Decisions that were open*). `urn:sha256:` was the first draft's choice,
+//! but it is not a registered URN namespace; `ni:` is standardised for
+//! exactly this, naming a resource by a hash of its content.
 
 use sha2::{Digest, Sha256};
 

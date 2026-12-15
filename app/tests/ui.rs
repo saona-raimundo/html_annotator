@@ -768,6 +768,38 @@ async fn annotations_are_kept_in_this_browser_for_their_document() {
     forget_everything();
 }
 
+/// A file that declares no canonical URL is named by the hash of its bytes,
+/// as the specification settles it, not of its text: two files that read
+/// the same are two documents, each with annotations of its own.
+#[wasm_bindgen_test]
+async fn a_file_is_named_by_the_hash_of_its_bytes() {
+    capture_downloads();
+    let app = mount().await;
+    let mut seen = Vec::new();
+    for html in [
+        "<!doctype html><p>The same text in two files.</p>",
+        "<!doctype html><p class=\"other\">The same text in two files.</p>",
+    ] {
+        let (window, document) = app.open("same.html", html).await;
+        assert_eq!(app.count(".sidebar .entry"), 0);
+        comment_on(&app, &window, &document, "same", "files", "Here").await;
+        app.press(".export", "W3C annotations (.jsonld)");
+        let (_, exported) = last_download().expect("a download");
+        let exported: serde_json::Value = serde_json::from_str(&exported).unwrap();
+        let source = exported["first"]["items"][0]["target"]["source"].clone();
+        assert_eq!(source, html_annotator::ni::sha256(html.as_bytes()));
+        let text = Page::read(&document)
+            .unwrap()
+            .projection
+            .as_str()
+            .to_string();
+        seen.push((text, source));
+    }
+    assert_eq!(seen[0].0, seen[1].0, "the two files read the same");
+    assert_ne!(seen[0].1, seen[1].1);
+    forget_everything();
+}
+
 #[wasm_bindgen_test]
 async fn an_annotation_whose_text_changed_is_found_approximately() {
     let app = mount().await;
