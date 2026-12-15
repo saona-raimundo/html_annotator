@@ -7,6 +7,7 @@
 //! and from what the DOM layer read out of the frame. Nothing here touches the
 //! document except through [`crate::dom`].
 
+mod colours;
 mod files;
 mod folder;
 mod history;
@@ -22,8 +23,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use html_annotator::{
-    Anchoring, Annotation, Identity, Math, Outline, Placed, Projection, Span, Unanchored, anchor,
-    anchor_annotation, embed, ni, place_with, select, timestamp,
+    Anchoring, Annotation, Colour, Identity, Math, Outline, Placed, Projection, Span, Unanchored,
+    anchor, anchor_annotation, embed, ni, place_with, select, timestamp,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -105,6 +106,7 @@ pub struct View {
     pub other_version: bool,
     /// Found only approximately: its text has changed since.
     pub approximate: bool,
+    pub colour: Colour,
 }
 
 impl View {
@@ -145,6 +147,7 @@ impl View {
                     ..
                 }
             ),
+            colour: annotation.colour(),
             spans,
         }
     }
@@ -198,6 +201,9 @@ pub struct Ui {
     pub overlay: RwSignal<Overlay>,
     /// The text of the open editor.
     pub draft: RwSignal<String>,
+    /// The colour in the open editor of an annotation: its own until another
+    /// is picked, and given to it, with the text, on *Save*.
+    pub draft_colour: RwSignal<Colour>,
     pub settings: RwSignal<Settings>,
     /// Bumped when the frame scrolls or resizes, so that overlays measure
     /// again.
@@ -282,6 +288,7 @@ impl Ui {
             views,
             overlay: RwSignal::new(Overlay::None),
             draft: RwSignal::new(String::new()),
+            draft_colour: RwSignal::new(Colour::default()),
             settings: RwSignal::new(Settings::load()),
             tick: RwSignal::new(0),
             flash: RwSignal::new(Vec::new()),
@@ -700,14 +707,15 @@ impl Ui {
 
     /// Open the editor on the comment of annotation `id`.
     pub fn edit(&self, id: &str) {
-        let comment = self.annotations.with_untracked(|annotations| {
-            annotations
-                .iter()
-                .find(|a| a.id == id)
-                .and_then(|a| a.comment())
-                .map(str::to_string)
+        let (comment, colour) = self.annotations.with_untracked(|annotations| {
+            let annotation = annotations.iter().find(|a| a.id == id);
+            (
+                annotation.and_then(|a| a.comment()).map(str::to_string),
+                annotation.map(Annotation::colour).unwrap_or_default(),
+            )
         });
         self.draft.set(comment.unwrap_or_default());
+        self.draft_colour.set(colour);
         self.confirming.set(None);
         self.overlay
             .set(Overlay::Editor(Editing::Existing(id.to_string())));
@@ -719,20 +727,38 @@ impl Ui {
         match self.overlay.get_untracked() {
             Overlay::Editor(Editing::New(span)) => self.create(span, &draft),
             Overlay::Editor(Editing::Existing(id)) => {
-                // Saved as it was, it is left as it was, its date included:
-                // nothing to undo.
-                let unchanged = self.annotations.with_untracked(|annotations| {
+                // What changed of its text and its colour, both one step to
+                // undo. Saved as it was, it is left as it was, its date
+                // included: nothing to undo.
+                let colour = self.draft_colour.get_untracked();
+                let (text, hue) = self.annotations.with_untracked(|annotations| {
                     annotations
                         .iter()
                         .find(|a| a.id == id)
-                        .is_some_and(|a| a.comment().unwrap_or_default() == draft.trim())
+                        .map_or((false, false), |a| {
+                            (
+                                a.comment().unwrap_or_default() != draft.trim(),
+                                a.colour() != colour,
+                            )
+                        })
                 });
-                if !unchanged {
+                let what = match (text, hue) {
+                    (true, true) => "the change to a comment and its colour",
+                    (true, false) => "the change to a comment",
+                    (false, true) => "the change of colour",
+                    (false, false) => "",
+                };
+                if text || hue {
                     let now = now();
-                    self.record("the change to a comment", || {
+                    self.record(what, || {
                         self.annotations.update(|annotations| {
                             if let Some(annotation) = annotations.iter_mut().find(|a| a.id == id) {
-                                annotation.set_comment(&draft, now);
+                                if text {
+                                    annotation.set_comment(&draft, now.clone());
+                                }
+                                if hue {
+                                    annotation.set_colour(colour, now);
+                                }
                             }
                         });
                     });
@@ -754,7 +780,9 @@ impl Ui {
         let target =
             selection.into_target(reading.source.clone(), reading.identity.modified.clone());
         let creator = self.settings.with_untracked(Settings::creator);
-        let annotation = Annotation::new(uuid(), now(), creator, target, comment);
+        let colour = self.settings.with_untracked(|s| s.colour);
+        let annotation =
+            Annotation::new(uuid(), now(), creator, target, comment).with_colour(colour);
         let what = if comment.trim().is_empty() {
             "the new highlight"
         } else {
@@ -826,11 +854,12 @@ impl Ui {
         );
     }
 
-    fn paint(&self, layer: Layer, spans: &[Span]) {
+    /// Paint `marks`, spans each in its annotation's colour, on `layer`.
+    fn paint(&self, layer: Layer, marks: &[(Span, Colour)]) {
         let result = self.frame.with_value(|frame| {
             frame
                 .as_ref()
-                .map(|f| f.painter.paint(&f.page, layer, spans))
+                .map(|f| f.painter.paint_coloured(&f.page, layer, marks))
         });
         if let Some(Err(e)) = result {
             self.notice.set(Some(message(&e)));
@@ -843,12 +872,15 @@ pub fn App() -> impl IntoView {
     let ui = Ui::new();
     provide_context(ui);
 
-    // Every anchored annotation is painted.
+    // Every anchored annotation is painted, in its colour.
     Effect::new(move |_| {
-        let spans: Vec<Span> = ui
-            .views
-            .with(|views| views.iter().flat_map(|view| view.spans.clone()).collect());
-        ui.paint(Layer::Annotations, &spans);
+        let marks: Vec<(Span, Colour)> = ui.views.with(|views| {
+            views
+                .iter()
+                .flat_map(|view| view.spans.iter().map(|&span| (span, view.colour)))
+                .collect()
+        });
+        ui.paint(Layer::Annotations, &marks);
     });
     // Kept in this browser as they change, once what it kept before for
     // this document has been brought back.
@@ -873,7 +905,11 @@ pub fn App() -> impl IntoView {
         if let Overlay::Popover { ids, .. } = ui.overlay.get() {
             spans.extend(ui.spans_of(&ids));
         }
-        ui.paint(Layer::Focus, &spans);
+        let marks: Vec<(Span, Colour)> = spans
+            .into_iter()
+            .map(|span| (span, Colour::default()))
+            .collect();
+        ui.paint(Layer::Focus, &marks);
     });
 
     // A menu of the bar closes on a press anywhere outside it, when the

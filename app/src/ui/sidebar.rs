@@ -271,7 +271,13 @@ fn Entry(view: View) -> impl IntoView {
     let label = confirming.clone();
     let places = view.spans.len();
     view! {
-        <li class="entry" class:unanchored=!anchored on:click=reveal data-id=id.clone()>
+        <li
+            class="entry"
+            class:unanchored=!anchored
+            on:click=reveal
+            data-id=id.clone()
+            style=format!("--mark: {}", view.colour.shades()[0].css())
+        >
             <blockquote>{clip(&view.excerpt, EXCERPT)}</blockquote>
             {match &view.comment {
                 Some(comment) => view! { <p class="comment">{comment.clone()}</p> }.into_any(),

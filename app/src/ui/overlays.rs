@@ -10,7 +10,7 @@ use html_annotator::Span;
 use leptos::prelude::*;
 
 use super::sidebar::{clip, meta};
-use super::{Editing, Overlay, Ui};
+use super::{Editing, Overlay, Ui, colours};
 
 /// Width given to an overlay when keeping it inside the frame.
 const WIDTH: f64 = 340.0;
@@ -169,6 +169,21 @@ fn Editor(editing: Editing) -> impl IntoView {
                     on:input=move |ev| ui.draft.set(event_target_value(&ev))
                     on:keydown=keydown
                 ></textarea>
+                // An annotation's colour is changed where it is edited, and
+                // nowhere else: a new one is in its maker's colour.
+                {existing
+                    .is_some()
+                    .then(|| {
+                        view! {
+                            <div class="field">
+                                "Colour"
+                                <colours::Picker
+                                    current=Signal::derive(move || ui.draft_colour.get())
+                                    pick=move |colour| ui.draft_colour.set(colour)
+                                />
+                            </div>
+                        }
+                    })}
                 <p class="actions">
                     <button class="primary" on:click=move |_| ui.save()>
                         "Save"

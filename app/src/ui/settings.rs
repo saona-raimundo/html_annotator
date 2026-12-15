@@ -3,21 +3,23 @@
 //!
 //! Two menus in the bar, apart because they answer two questions: the
 //! person is who you are, a name and an identifier that become each
-//! annotation's `creator`; the gear is everything else. Kept in
+//! annotation's `creator`, and between them the colour your annotations
+//! are made in; the gear is everything else. Kept in
 //! `localStorage`, so they last across visits in this browser and go
 //! nowhere else. Every read and write may fail (private windows, storage
 //! turned off), and failing only means the settings are not remembered.
 
-use html_annotator::Agent;
+use html_annotator::{Agent, Colour};
 use leptos::prelude::*;
 
-use super::{Ui, icons};
+use super::{Ui, colours, icons};
 
 const NAME: &str = "html-annotator/name";
 const IRI: &str = "html-annotator/iri";
 const ID: &str = "html-annotator/id";
 const SCRIPTS: &str = "html-annotator/run-scripts";
 const AUTOSAVE: &str = "html-annotator/autosave";
+const COLOUR: &str = "html-annotator/colour";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
@@ -35,6 +37,8 @@ pub struct Settings {
     /// document. On by default: losing an afternoon's comments to a closed
     /// tab is the worse surprise.
     pub autosave: bool,
+    /// Your colour, which your annotations are made in: yellow at first.
+    pub colour: Colour,
 }
 
 impl Settings {
@@ -45,6 +49,9 @@ impl Settings {
             uuid: read(ID).unwrap_or_default(),
             run_scripts: read(SCRIPTS).as_deref() == Some("true"),
             autosave: read(AUTOSAVE).as_deref() != Some("false"),
+            colour: read(COLOUR)
+                .and_then(|class| Colour::from_class(&class))
+                .unwrap_or_default(),
         };
         if settings.uuid.is_empty() {
             settings.uuid = super::uuid();
@@ -58,6 +65,7 @@ impl Settings {
         write(IRI, &self.iri);
         write(SCRIPTS, if self.run_scripts { "true" } else { "false" });
         write(AUTOSAVE, if self.autosave { "true" } else { "false" });
+        write(COLOUR, &self.colour.class());
     }
 
     /// The `creator` of what is annotated now, or `None` without a name.
@@ -109,7 +117,7 @@ pub(super) fn remove(key: &str) {
 }
 
 /// Change the settings and keep them.
-fn update(ui: Ui, change: impl Fn(&mut Settings)) {
+pub(super) fn update(ui: Ui, change: impl Fn(&mut Settings)) {
     ui.settings.update(|settings| {
         change(settings);
         settings.store();
@@ -151,6 +159,16 @@ pub fn IdentityMenu() -> impl IntoView {
                     />
                 </label>
                 <p class="hint">"Left empty, your annotations carry no creator."</p>
+                <div class="field">
+                    "Your colour"
+                    <colours::Picker
+                        current=Signal::derive(move || ui.settings.with(|s| s.colour))
+                        pick=move |colour| update(ui, move |s| s.colour = colour)
+                    />
+                </div>
+                <p class="hint">
+                    "Your annotations are made in it. How dark it shows says how many overlap."
+                </p>
                 <label>
                     "Your identifier"
                     <input

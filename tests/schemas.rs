@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use html_annotator::{Agent, Annotation, Projection, Span, export, select, timestamp};
+use html_annotator::{Agent, Annotation, Colour, Projection, Span, export, select, timestamp};
 
 fn suite() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/w3c/annotation-tests")
@@ -129,9 +129,9 @@ fn holding(test: &[Assertion], instance: &Value) -> Vec<String> {
 const SOURCE: &str = "ni:///sha-256;f4OxZX_x_FO5LcGBSKHWXfwtSx-j1ncoSt3SABJtkGk";
 
 /// Annotations made as the app makes them: a comment by a named reader
-/// with an ORCID iD, later edited; an anonymous highlight; a comment by a
-/// reader with only the id made for their browser. Each has both selectors
-/// and a TimeState.
+/// with an ORCID iD, later edited; an anonymous highlight in aqua; a comment
+/// by a reader with only the id made for their browser, in a hue of their
+/// own. Each has both selectors and a TimeState.
 fn ours() -> Vec<Annotation> {
     let projection = Projection::new(
         "Under assumption A2, the value converges at rate O(1/n). This follows from the bias.",
@@ -162,7 +162,8 @@ fn ours() -> Vec<Annotation> {
         None,
         target(57, 84),
         "",
-    );
+    )
+    .with_colour(Colour::AQUA);
     let browser = Annotation::new(
         "urn:uuid:9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d".to_string(),
         created,
@@ -172,7 +173,8 @@ fn ours() -> Vec<Annotation> {
         )),
         target(0, 19),
         "Which assumption?",
-    );
+    )
+    .with_colour(Colour::from_hue(217));
     vec![commented, highlight, browser]
 }
 
@@ -262,6 +264,23 @@ fn the_optional_features_the_specification_promises_are_there() {
             found.iter().any(|name| name == promised),
             "{promised} is not met; met are {found:?}"
         );
+    }
+}
+
+#[test]
+fn a_colour_is_the_recommendation_s_styles() {
+    // The highlight in aqua and the comment in a hue of its own: a
+    // stylesheet of the annotation's, and a class on the target.
+    for annotation in &ours()[1..] {
+        let value = serde_json::to_value(annotation).unwrap();
+        let found = holding(&assertions("annotations/annotationOptionals.test"), &value);
+        for promised in ["4.4-annotationStylesheetImplemented", "4.4-styleClass"] {
+            assert!(
+                found.iter().any(|name| name == promised),
+                "{promised} is not met by {}; met are {found:?}",
+                annotation.id
+            );
+        }
     }
 }
 

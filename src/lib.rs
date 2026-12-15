@@ -28,6 +28,8 @@
 //!   to the files of the folder it came in.
 //! * [`merge()`]: layering annotations onto others by `id`.
 //! * [`ni`]: `ni:///sha-256;…` IRIs for documents with no URL of their own.
+//! * [`colour`]: an annotation's colour, a hue carried as the REC's styles,
+//!   and the shades that show how many annotations overlap.
 //!
 //! Nothing here reads a clock or mints a UUID. Ids and times come from the
 //! caller, which keeps the crate free of platform dependencies and its tests
@@ -42,7 +44,7 @@ pub use model::{
 };
 
 pub mod projection;
-pub use projection::{Projection, Span, coverage};
+pub use projection::{Projection, Span, coverage, coverage_with};
 
 pub mod outline;
 pub use outline::{Formula, Heading, Math, Outline, Piece};
@@ -70,7 +72,9 @@ pub use collection::{AnnotationCollection, AnnotationPage, ImportError, Imported
 pub mod merge;
 pub use merge::{Merged, merge};
 
+pub mod colour;
 pub mod ni;
+pub use colour::{Colour, Paint};
 
 mod time;
 pub use time::{date, timestamp};

@@ -19,9 +19,14 @@ server and no account, and once opened works offline too.
   can also be dropped anywhere on the page.
 - **Select** text and choose *Comment* to write a comment, or *Highlight*
   for a plain highlight.
-- **Click** a highlight to read what was said there, and to edit or delete
-  it. Where annotations overlap, the highlight is darker, so that a word
-  annotated inside an annotated paragraph still shows.
+- **Click** a highlight to read what was said there, and to edit it, its
+  colour included, or delete it. Where annotations overlap, the highlight
+  is darker, so that a word annotated inside an annotated paragraph still
+  shows.
+- **Colours**: yellow, aqua, blue or pink, or any hue. Your annotations
+  are made in the colour chosen under who you are, and an annotation's
+  colour is changed by editing it. Where annotations overlap, their colours
+  show darker.
 - **The sidebar** lists every annotation in reading order, under its
   nearest heading, with the quote, the comment, its author and date.
   Clicking one brings it into view. An annotation whose text can no longer
@@ -37,8 +42,8 @@ server and no account, and once opened works offline too.
 - **Undo and redo** any change to the annotations with the curved arrows
   beside **+**, or with Ctrl+Z and Ctrl+Shift+Z (⌘Z and ⇧⌘Z on a Mac).
 - **Who you are**, behind the person icon: your name, recorded as the
-  author of your annotations, and if you like an identifier such as an
-  ORCID iD.
+  author of your annotations; your colour, which they are made in; and if
+  you like an identifier such as an ORCID iD.
 - **Settings**, behind the gear: whether the document's own scripts may
   run, and whether this browser keeps your annotations between visits.
 
@@ -64,7 +69,8 @@ Data Model, the Recommendation of 2017, which other tools can read. Each
 annotation names its passage twice: by its exact text, with some of what
 comes before and after it, and by its position in the document's text.
 [The specification](Specification%20and%20plan.md#one-annotation) shows a
-whole one.
+whole one. A colour besides yellow is written as the Recommendation's
+styles: a stylesheet of the annotation's own, and a class on its target.
 
 ## When the document changes
 

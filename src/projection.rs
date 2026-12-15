@@ -119,6 +119,45 @@ pub fn coverage(spans: &[Span]) -> Vec<(Span, usize)> {
     stretches
 }
 
+/// [`coverage`], with each stretch also taking the key of the shortest of
+/// the spans over it, the later of those as long: of an annotation inside
+/// another, the inner one's, whatever their order. The interface keys spans
+/// by colour, so that a word annotated in blue inside a yellow paragraph
+/// shows blue, darker for the overlap.
+pub fn coverage_with<K: Copy + PartialEq>(spans: &[(Span, K)]) -> Vec<(Span, usize, K)> {
+    let spans: Vec<&(Span, K)> = spans.iter().filter(|(span, _)| !span.is_empty()).collect();
+    let mut edges: Vec<usize> = spans
+        .iter()
+        .flat_map(|(span, _)| [span.start, span.end])
+        .collect();
+    edges.sort_unstable();
+    edges.dedup();
+    let mut stretches: Vec<(Span, usize, K)> = Vec::new();
+    for pair in edges.windows(2) {
+        let stretch = Span::new(pair[0], pair[1]);
+        let over = spans
+            .iter()
+            .copied()
+            .filter(|(span, _)| span.start <= stretch.start && stretch.end <= span.end);
+        let (count, shortest) = over.fold((0, None::<&(Span, K)>), |(count, best), this| {
+            let shorter = best.is_none_or(|(best, _)| this.0.len() <= best.len());
+            (count + 1, if shorter { Some(this) } else { best })
+        });
+        let Some(&(_, key)) = shortest else {
+            continue;
+        };
+        match stretches.last_mut() {
+            Some((last, same, was))
+                if last.end == stretch.start && *same == count && *was == key =>
+            {
+                last.end = stretch.end
+            }
+            _ => stretches.push((stretch, count, key)),
+        }
+    }
+    stretches
+}
+
 /// How many code points apart the byte offsets in `Projection::marks` are.
 ///
 /// Converting an offset scans at most this many characters. Indexing every
@@ -565,5 +604,56 @@ mod tests {
             vec![(Span::new(1, 2), 1)]
         );
         assert_eq!(coverage(&[]), vec![]);
+    }
+
+    #[test]
+    fn the_shortest_span_over_a_stretch_gives_it_its_key() {
+        // A blue word inside a yellow paragraph is blue, made before or after.
+        for spans in [
+            [(Span::new(0, 10), 'y'), (Span::new(3, 5), 'b')],
+            [(Span::new(3, 5), 'b'), (Span::new(0, 10), 'y')],
+        ] {
+            assert_eq!(
+                coverage_with(&spans),
+                vec![
+                    (Span::new(0, 3), 1, 'y'),
+                    (Span::new(3, 5), 2, 'b'),
+                    (Span::new(5, 10), 1, 'y')
+                ]
+            );
+        }
+        // As long, the later wins; neighbours alike are one stretch, and
+        // spans that touch in one key leave no seam.
+        assert_eq!(
+            coverage_with(&[(Span::new(2, 6), 'a'), (Span::new(2, 6), 'b')]),
+            vec![(Span::new(2, 6), 2, 'b')]
+        );
+        assert_eq!(
+            coverage_with(&[(Span::new(0, 5), 'a'), (Span::new(5, 9), 'a')]),
+            vec![(Span::new(0, 9), 1, 'a')]
+        );
+        assert_eq!(
+            coverage_with(&[(Span::new(0, 5), 'a'), (Span::new(5, 9), 'b')]),
+            vec![(Span::new(0, 5), 1, 'a'), (Span::new(5, 9), 1, 'b')]
+        );
+        assert_eq!(coverage_with::<char>(&[(Span::new(4, 4), 'a')]), vec![]);
+    }
+
+    #[test]
+    fn coverage_with_one_key_is_coverage() {
+        let spans = [
+            Span::new(20, 25),
+            Span::new(0, 5),
+            Span::new(3, 8),
+            Span::new(3, 8),
+            Span::new(7, 7),
+            Span::new(8, 20),
+        ];
+        let keyed: Vec<(Span, ())> = spans.iter().map(|&span| (span, ())).collect();
+        let counted: Vec<(Span, usize)> = coverage_with(&keyed)
+            .into_iter()
+            .map(|(span, count, ())| (span, count))
+            .collect();
+        assert_eq!(counted, coverage(&spans));
     }
 }

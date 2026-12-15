@@ -351,6 +351,74 @@ main {
 	padding: 0.35rem;
 }
 
+/* A colour, under who you are and in the editor of an annotation: four
+   swatches and a slider for any hue. */
+.field {
+	margin-top: 0.6rem;
+	font-size: 0.9rem;
+}
+
+.field .colours {
+	display: flex;
+	margin-top: 0.3rem;
+	padding: 0;
+}
+
+/* The slider takes the rest of the row: a finer choice of hue. */
+.field .colours .hue {
+	flex: 1;
+	width: auto;
+}
+
+.colours {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.3rem;
+	padding: 0 0.15rem;
+}
+
+.colours .swatch {
+	display: inline-block;
+	width: 1.25rem;
+	height: 1.25rem;
+	margin: 0;
+	padding: 0;
+	border: 1px solid var(--line);
+	border-radius: 50%;
+}
+
+.colours .swatch[aria-pressed="true"] {
+	outline: 2px solid var(--fg);
+	outline-offset: 1px;
+}
+
+.colours .hue {
+	appearance: none;
+	width: 5.5rem;
+	height: 0.7rem;
+	margin: 0;
+	border: 1px solid var(--line);
+	border-radius: 0.35rem;
+	cursor: pointer;
+}
+
+.colours .hue::-webkit-slider-thumb {
+	appearance: none;
+	width: 0.6rem;
+	height: 1rem;
+	border: 2px solid var(--fg);
+	border-radius: 0.2rem;
+	background: var(--bg);
+}
+
+.colours .hue::-moz-range-thumb {
+	width: 0.4rem;
+	height: 0.8rem;
+	border: 2px solid var(--fg);
+	border-radius: 0.2rem;
+	background: var(--bg);
+}
+
 .overlay.popover ol {
 	list-style: none;
 	margin: 0;

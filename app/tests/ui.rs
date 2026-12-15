@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use html_annotator::Span;
+use html_annotator::{Colour, Span};
 use html_annotator_app::dom::Page;
 use html_annotator_app::ui::{App, incoming};
 use leptos::prelude::*;
@@ -574,7 +574,7 @@ fn import(app: &Mounted<impl Sized>, name: &str, text: &str) {
 }
 
 /// Forget what this origin's storage keeps, so tests do not see each other:
-/// annotations, and how the sidebar was laid out.
+/// annotations, how the sidebar was laid out, and the colour picked last.
 fn forget_everything() {
     let storage = web_sys::window().unwrap().local_storage().unwrap().unwrap();
     let keys: Vec<String> = (0..storage.length().unwrap())
@@ -582,6 +582,7 @@ fn forget_everything() {
         .filter(|key| {
             key.starts_with("html-annotator/annotations/")
                 || key.starts_with("html-annotator/sidebar")
+                || key == "html-annotator/colour"
         })
         .collect();
     for key in keys {
@@ -1938,5 +1939,318 @@ async fn an_undone_deletion_puts_the_annotation_back_in_its_place() {
     click(history_button(&app, "Undo"));
     until("three again", || quotes().len() == 3).await;
     assert_eq!(quotes(), order);
+    forget_everything();
+}
+
+// ---------------------------------------------------------------- colours
+
+/// Whether the swatch `label` under who you are is the one pressed.
+fn pressed(app: &Mounted<impl Sized>, label: &str) -> bool {
+    pressed_in(app, "details.identity", label)
+}
+
+/// Whether the swatch `label` within `within` is the one pressed.
+fn pressed_in(app: &Mounted<impl Sized>, within: &str, label: &str) -> bool {
+    app.find(&format!("{within} .swatch[aria-label={label}]"))
+        .get_attribute("aria-pressed")
+        .as_deref()
+        == Some("true")
+}
+
+/// Open the editor of the one annotation in the sidebar.
+async fn edit_the_entry(app: &Mounted<impl Sized>) {
+    app.press(".sidebar .entry", "Edit");
+    until("the editor", || app.has(".overlay.editor textarea")).await;
+}
+
+/// Pick `colour` in the open editor.
+fn pick_in_editor(app: &Mounted<impl Sized>, colour: &str) {
+    app.find(&format!(".overlay.editor .swatch[aria-label={colour}]"))
+        .unchecked_into::<HtmlElement>()
+        .click();
+}
+
+/// Choose `colour` under who you are.
+async fn choose(app: &Mounted<impl Sized>, colour: &str) {
+    app.find(&format!("details.identity .swatch[aria-label={colour}]"))
+        .unchecked_into::<HtmlElement>()
+        .click();
+    until("the colour chosen", || pressed(app, colour)).await;
+}
+
+/// Move the hue slider under who you are to `hue`.
+fn slide(app: &Mounted<impl Sized>, hue: u16) {
+    let slider: web_sys::HtmlInputElement = app.find("details.identity input.hue").unchecked_into();
+    slider.set_value(&hue.to_string());
+    slider.dispatch_event(&event("input")).unwrap();
+}
+
+/// Highlight `from`..`to` through the menu.
+async fn highlight_text(
+    app: &Mounted<impl Sized>,
+    window: &Window,
+    document: &Document,
+    from: &str,
+    to: &str,
+) {
+    let before = app.count(".sidebar .entry");
+    select_text(window, document, from, to);
+    until("the menu", || app.has(".overlay.menu")).await;
+    app.press(".overlay.menu", "Highlight");
+    until("the highlight", || {
+        app.count(".sidebar .entry") == before + 1
+    })
+    .await;
+}
+
+#[wasm_bindgen_test]
+async fn your_colour_is_chosen_under_who_you_are() {
+    capture_downloads();
+    {
+        let app = mount().await;
+        // Between your name and your identifier: four named colours and a
+        // slider for any hue, yellow at first.
+        let fields = app
+            .root
+            .query_selector_all(
+                "details.identity .panel :is(input[name=name], .colours, input[name=iri])",
+            )
+            .unwrap();
+        let order: Vec<String> = (0..fields.length())
+            .filter_map(|i| {
+                let field = fields.get(i)?.unchecked_into::<Element>();
+                field
+                    .get_attribute("name")
+                    .or_else(|| Some(field.class_name()))
+            })
+            .collect();
+        assert_eq!(order, ["name", "colours", "iri"]);
+        let swatches = app
+            .root
+            .query_selector_all("details.identity .swatch")
+            .unwrap();
+        let names: Vec<String> = (0..swatches.length())
+            .filter_map(|i| {
+                swatches
+                    .get(i)?
+                    .unchecked_into::<Element>()
+                    .get_attribute("aria-label")
+            })
+            .collect();
+        assert_eq!(names, ["Yellow", "Aqua", "Blue", "Pink"]);
+        assert!(app.has("details.identity input.hue[type=range]"));
+        assert!(pressed(&app, "Yellow"));
+
+        // A sentence in aqua, then a word inside it in pink: the word shows
+        // pink, darker for the overlap, and the sentence stays aqua around
+        // it, as it was made.
+        let (window, document) = app.open("toy.html", DOCUMENT).await;
+        choose(&app, "Aqua").await;
+        highlight_text(&app, &window, &document, "Let the", "finite").await;
+        until("aqua", || painted(&window, "html-annotator-hue184") == 1).await;
+        choose(&app, "Pink").await;
+        highlight_text(&app, &window, &document, "alphabet", "alphabet").await;
+        until("the overlap", || {
+            painted(&window, "html-annotator-hue4-2") == 1
+                && painted(&window, "html-annotator-hue184") == 2
+        })
+        .await;
+        assert_eq!(painted(&window, "html-annotator"), 0);
+        // Neither popup offers colours: the menu after a selection, and the
+        // popover of an annotation.
+        select_text(&window, &document, "the value", "converges");
+        until("the menu", || app.has(".overlay.menu")).await;
+        assert!(!app.has(".overlay.menu .colours"));
+        window
+            .get_selection()
+            .unwrap()
+            .unwrap()
+            .remove_all_ranges()
+            .unwrap();
+        let (x, y) = centre_of(&document, "alphabet");
+        release(&document, x, y);
+        until("the popover", || app.has(".overlay.popover")).await;
+        assert!(!app.has(".overlay.popover .colours"));
+        // The sidebar marks each quote in its colour.
+        let marks: Vec<String> = ["Let the", "alphabet"]
+            .iter()
+            .map(|quote| {
+                let entries = app.root.query_selector_all(".sidebar .entry").unwrap();
+                (0..entries.length())
+                    .filter_map(|i| entries.get(i))
+                    .map(|entry| entry.unchecked_into::<Element>())
+                    .find(|entry| {
+                        entry
+                            .query_selector("blockquote")
+                            .unwrap()
+                            .and_then(|q| q.text_content())
+                            .is_some_and(|text| text.starts_with(quote))
+                    })
+                    .and_then(|entry| entry.get_attribute("style"))
+                    .unwrap_or_default()
+            })
+            .collect();
+        assert!(
+            marks[0].contains(&Colour::AQUA.shades()[0].css()),
+            "{marks:?}"
+        );
+        assert!(
+            marks[1].contains(&Colour::PINK.shades()[0].css()),
+            "{marks:?}"
+        );
+
+        // Exported as the REC's styles: a stylesheet of the annotation's own,
+        // and a class on its target.
+        app.press(".export", "W3C annotations (.jsonld)");
+        let (_, exported) = last_download().expect("a download");
+        let exported: serde_json::Value = serde_json::from_str(&exported).unwrap();
+        let items = exported["first"]["items"].as_array().unwrap();
+        let classes: Vec<&str> = items
+            .iter()
+            .filter_map(|item| item["target"]["styleClass"].as_str())
+            .collect();
+        assert_eq!(classes, ["aqua", "pink"]);
+        for item in items {
+            assert_eq!(item["stylesheet"]["type"], "CssStylesheet");
+        }
+    }
+    // Kept in this browser, as your name is: the next visit is in pink.
+    let app = mount_again();
+    assert!(pressed(&app, "Pink"));
+    forget_everything();
+}
+
+#[wasm_bindgen_test]
+async fn any_hue_is_chosen_with_the_slider() {
+    capture_downloads();
+    let app = mount().await;
+    let (window, document) = app.open("toy.html", DOCUMENT).await;
+    slide(&app, 217);
+    until("no named colour", || {
+        ["Yellow", "Aqua", "Blue", "Pink"]
+            .iter()
+            .all(|name| !pressed(&app, name))
+    })
+    .await;
+    highlight_text(&app, &window, &document, "alphabet", "finite").await;
+    until("its hue", || painted(&window, "html-annotator-hue217") == 1).await;
+    app.press(".export", "W3C annotations (.jsonld)");
+    let (_, exported) = last_download().expect("a download");
+    let exported: serde_json::Value = serde_json::from_str(&exported).unwrap();
+    assert_eq!(
+        exported["first"]["items"][0]["target"]["styleClass"],
+        "hue-217"
+    );
+    forget_everything();
+}
+
+#[wasm_bindgen_test]
+async fn colours_come_back_with_an_import() {
+    capture_downloads();
+    let exported = {
+        let app = mount().await;
+        let (window, document) = app.open("toy.html", DOCUMENT).await;
+        choose(&app, "Blue").await;
+        highlight_text(&app, &window, &document, "alphabet", "finite").await;
+        app.press(".export", "W3C annotations (.jsonld)");
+        last_download().expect("a download").1
+    };
+    forget_everything();
+    let app = mount().await;
+    let (window, _) = app.open("toy.html", DOCUMENT).await;
+    import(&app, "toy.annotations.jsonld", &exported);
+    until("the import", || app.count(".sidebar .entry") == 1).await;
+    until("blue", || painted(&window, "html-annotator-hue274") == 1).await;
+    forget_everything();
+}
+
+#[wasm_bindgen_test]
+async fn an_annotation_s_colour_is_changed_in_its_edit_window() {
+    capture_downloads();
+    let app = mount().await;
+    let (window, document) = app.open("toy.html", DOCUMENT).await;
+    // A new comment is in its maker's colour: its editor offers none.
+    select_text(&window, &document, "alphabet", "finite");
+    until("the menu", || app.has(".overlay.menu")).await;
+    app.press(".overlay.menu", "Comment");
+    until("the editor", || app.has(".overlay.editor textarea")).await;
+    assert!(!app.has(".overlay.editor .colours"));
+    app.type_comment("First");
+    app.press(".overlay.editor", "Save");
+    until("the comment", || app.count(".sidebar .entry") == 1).await;
+    until("yellow", || painted(&window, "html-annotator") == 1).await;
+
+    // Editing it, its colour, yellow; what is picked waits for *Save*, and
+    // *Cancel* forgets it.
+    edit_the_entry(&app).await;
+    assert!(pressed_in(&app, ".overlay.editor", "Yellow"));
+    pick_in_editor(&app, "Pink");
+    until("pink picked", || {
+        pressed_in(&app, ".overlay.editor", "Pink")
+    })
+    .await;
+    sleep(Duration::from_millis(100)).await;
+    assert_eq!(painted(&window, "html-annotator"), 1);
+    app.press(".overlay.editor", "Cancel");
+    until("the editor closed", || !app.has(".overlay.editor")).await;
+    edit_the_entry(&app).await;
+    assert!(pressed_in(&app, ".overlay.editor", "Yellow"));
+
+    // Saved, the colour alone is a change, and one step to undo.
+    pick_in_editor(&app, "Pink");
+    app.press(".overlay.editor", "Save");
+    until("pink", || painted(&window, "html-annotator-hue4") == 1).await;
+    assert_eq!(painted(&window, "html-annotator"), 0);
+    tip_is(&app, "Undo", "Undo the change of colour (Ctrl+Z)").await;
+    app.press(".export", "W3C annotations (.jsonld)");
+    let (_, exported) = last_download().expect("a download");
+    let exported: serde_json::Value = serde_json::from_str(&exported).unwrap();
+    assert_eq!(
+        exported["first"]["items"][0]["target"]["styleClass"],
+        "pink"
+    );
+
+    // The text and the colour together are one step too.
+    edit_the_entry(&app).await;
+    assert!(pressed_in(&app, ".overlay.editor", "Pink"));
+    app.type_comment("Second");
+    pick_in_editor(&app, "Aqua");
+    app.press(".overlay.editor", "Save");
+    until("aqua", || painted(&window, "html-annotator-hue184") == 1).await;
+    assert_eq!(comments(&app), ["Second"]);
+    tip_is(
+        &app,
+        "Undo",
+        "Undo the change to a comment and its colour (Ctrl+Z)",
+    )
+    .await;
+    click(history_button(&app, "Undo"));
+    until("pink again", || {
+        painted(&window, "html-annotator-hue4") == 1
+    })
+    .await;
+    assert_eq!(comments(&app), ["First"]);
+
+    // Any hue, with the editor's slider.
+    edit_the_entry(&app).await;
+    let slider: web_sys::HtmlInputElement = app.find(".overlay.editor input.hue").unchecked_into();
+    slider.set_value("217");
+    slider.dispatch_event(&event("input")).unwrap();
+    app.press(".overlay.editor", "Save");
+    until("its hue", || painted(&window, "html-annotator-hue217") == 1).await;
+    forget_everything();
+}
+
+#[wasm_bindgen_test]
+async fn a_highlight_s_colour_is_changed_in_its_edit_window_too() {
+    let app = mount().await;
+    let (window, document) = app.open("toy.html", DOCUMENT).await;
+    highlight_text(&app, &window, &document, "alphabet", "finite").await;
+    edit_the_entry(&app).await;
+    pick_in_editor(&app, "Blue");
+    app.press(".overlay.editor", "Save");
+    until("blue", || painted(&window, "html-annotator-hue274") == 1).await;
+    // Still a highlight: saved with no text.
+    assert_eq!(app.text(".sidebar .entry .comment"), "Highlight");
     forget_everything();
 }

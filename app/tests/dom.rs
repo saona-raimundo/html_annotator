@@ -10,8 +10,8 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use html_annotator::{Span, select};
-use html_annotator_app::dom::{self, Layer, Listener, Notation, Page, Painter};
+use html_annotator::{Colour, Span, select};
+use html_annotator_app::dom::{self, Layer, Listener, Notation, Page, Painter, Shade};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::*;
@@ -481,6 +481,11 @@ fn contrast(a: [f64; 3], b: [f64; 3]) -> f64 {
 
 /// The background colour the frame's stylesheets give `selector`.
 fn rule_background(document: &Document, selector: &str) -> Option<String> {
+    rule_property(document, selector, "backgroundColor")
+}
+
+/// `property` as the frame's stylesheets give it to `selector`.
+fn rule_property(document: &Document, selector: &str, property: &str) -> Option<String> {
     let get = |object: &JsValue, key: &str| js_sys::Reflect::get(object, &JsValue::from_str(key));
     let sheets = js_sys::Array::from(&get(document, "styleSheets").ok()?);
     for sheet in sheets.iter() {
@@ -489,9 +494,7 @@ fn rule_background(document: &Document, selector: &str) -> Option<String> {
         };
         for rule in js_sys::Array::from(&rules).iter() {
             if get(&rule, "selectorText").ok()?.as_string().as_deref() == Some(selector) {
-                return get(&get(&rule, "style").ok()?, "backgroundColor")
-                    .ok()?
-                    .as_string();
+                return get(&get(&rule, "style").ok()?, property).ok()?.as_string();
             }
         }
     }
@@ -531,7 +534,12 @@ async fn where_annotations_overlap_they_show_darker() {
     let colour =
         |name: &str| rgba(&rule_background(&f.document, &format!("::highlight({name})")).unwrap());
     let shades: Vec<[f64; 3]> = (1..=4)
-        .map(|count| over(colour(Layer::Annotations.highlight(count)), WHITE))
+        .map(|count| {
+            over(
+                colour(&Layer::Annotations.highlight(Shade::of(count))),
+                WHITE,
+            )
+        })
         .collect();
     for pair in shades.windows(2) {
         let step = contrast(pair[0], pair[1]);
@@ -539,7 +547,7 @@ async fn where_annotations_overlap_they_show_darker() {
     }
     // And what is in focus, over one annotation, looks like no number of
     // them: far, in colour, from every shade.
-    let focus = over(colour(Layer::Focus.highlight(1)), shades[0]);
+    let focus = over(colour(&Layer::Focus.highlight(Shade::of(1))), shades[0]);
     for shade in &shades {
         let apart = (0..3)
             .map(|i| (focus[i] - shade[i]).powi(2))
@@ -553,6 +561,182 @@ async fn where_annotations_overlap_they_show_darker() {
         .paint(&page, Layer::Focus, &[sentence, word])
         .unwrap();
     assert_eq!(painter.painted(Layer::Focus), 1);
+}
+
+#[wasm_bindgen_test]
+async fn each_annotation_shows_in_its_colour_darker_where_they_overlap() {
+    // An aqua sentence, 0..32, with a pink word inside it, 10..19.
+    let f = Fixture::body("<p>The value converges at rate one.</p>").await;
+    let page = f.page();
+    let painter = Painter::install(&f.window, &f.document).unwrap();
+    let (sentence, word) = (Span::new(0, 32), Span::new(10, 19));
+    painter
+        .paint_coloured(
+            &page,
+            Layer::Annotations,
+            &[(sentence, Colour::AQUA), (word, Colour::PINK)],
+        )
+        .unwrap();
+    let aqua = |level| Shade {
+        level,
+        colour: Colour::AQUA,
+    };
+    let pink = |level| Shade {
+        level,
+        colour: Colour::PINK,
+    };
+    // The word in pink, the overlap's shade; the sentence around it aqua.
+    assert_eq!(painter.painted_as(Layer::Annotations, aqua(1)), 2);
+    assert_eq!(painter.painted_as(Layer::Annotations, pink(2)), 1);
+    assert_eq!(painter.painted(Layer::Annotations), 3);
+    // Made in the other order, the same: the shorter shows.
+    painter
+        .paint_coloured(
+            &page,
+            Layer::Annotations,
+            &[(word, Colour::PINK), (sentence, Colour::AQUA)],
+        )
+        .unwrap();
+    assert_eq!(painter.painted_as(Layer::Annotations, pink(2)), 1);
+    // Nothing is left of yellow's shades, which painted nothing.
+    assert_eq!(painter.painted_in(Layer::Annotations, 1), 0);
+
+    // The stylesheet has every shade of each colour painted, as the core
+    // makes them.
+    for shade in [aqua(1), aqua(4), pink(2)] {
+        let name = Layer::Annotations.highlight(shade);
+        let css = rule_background(&f.document, &format!("::highlight({name})")).unwrap();
+        let paint = shade.colour.shades()[shade.level - 1];
+        let [r, g, b] = paint.rgb.map(f64::from);
+        assert_eq!(rgba(&css), [r, g, b, paint.alpha], "{name}");
+    }
+    // A hue of one's own, too.
+    let own = Colour::from_hue(217);
+    painter
+        .paint_coloured(&page, Layer::Annotations, &[(word, own)])
+        .unwrap();
+    assert_eq!(
+        painter.painted_as(
+            Layer::Annotations,
+            Shade {
+                level: 1,
+                colour: own
+            }
+        ),
+        1
+    );
+    let name = Layer::Annotations.highlight(Shade {
+        level: 1,
+        colour: own,
+    });
+    assert_eq!(name, "html-annotator-hue217");
+    assert!(rule_background(&f.document, &format!("::highlight({name})")).is_some());
+}
+
+#[wasm_bindgen_test]
+async fn what_is_in_focus_is_white_on_dark_over_every_colour() {
+    let f = Fixture::body("<p>The value converges at rate one.</p>").await;
+    let _painter = Painter::install(&f.window, &f.document).unwrap();
+    let focus = format!("::highlight({})", Layer::Focus.highlight(Shade::of(1)));
+    assert_eq!(
+        rule_property(&f.document, &focus, "color").as_deref(),
+        Some("white")
+    );
+    let band = rgba(&rule_background(&f.document, &focus).unwrap());
+    // Over each shade of each named colour, and of hues all round, its text
+    // reads, and it looks like none of the shades.
+    for hue in (0..360).step_by(15) {
+        let shades = Colour::from_hue(hue)
+            .shades()
+            .map(|paint| over(rgba(&paint.css()), WHITE));
+        for under in shades {
+            let seen = over(band, under);
+            let text = contrast(seen, WHITE);
+            assert!(text >= 7.0, "hue {hue}: white at {text:.1} on {seen:?}");
+            for shade in &shades {
+                assert!(
+                    contrast(seen, *shade) >= 2.0,
+                    "hue {hue}: {seen:?} near {shade:?}"
+                );
+            }
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+async fn what_is_in_focus_wins_over_a_formula_s_colour() {
+    // A colour painted after the focus was styled still gives way to it:
+    // the focus is the stylesheet's last rule.
+    let f = Fixture::body("<p><math><mi>x</mi></math></p>").await;
+    let page = f.page();
+    let painter = Painter::install(&f.window, &f.document).unwrap();
+    painter
+        .paint_coloured(
+            &page,
+            Layer::Annotations,
+            &[(Span::new(0, 1), Colour::AQUA)],
+        )
+        .unwrap();
+    painter
+        .paint(&page, Layer::Focus, &[Span::new(0, 1)])
+        .unwrap();
+    let focus = format!("::highlight({})", Layer::Focus.highlight(Shade::of(1)));
+    let band = rule_background(&f.document, &focus).unwrap();
+    let style = f
+        .window
+        .get_computed_style(&f.element("mi", 0))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        rgba(&style.get_property_value("background-color").unwrap()),
+        rgba(&band)
+    );
+    assert_eq!(
+        style.get_property_value("color").unwrap(),
+        "rgb(255, 255, 255)"
+    );
+}
+
+#[wasm_bindgen_test]
+async fn a_formula_is_marked_in_its_annotation_s_colour() {
+    let f =
+        Fixture::body("<p><math><msub><mi>X</mi><mi>i</mi></msub><mo>=</mo><mi>a</mi></math></p>")
+            .await;
+    let page = f.page();
+    let painter = Painter::install(&f.window, &f.document).unwrap();
+    let mark = |selector: &str| {
+        f.element(selector, 0)
+            .get_attribute(Layer::Annotations.attribute())
+    };
+    painter
+        .paint_coloured(
+            &page,
+            Layer::Annotations,
+            &[
+                (Span::new(0, 4), Colour::AQUA),
+                (Span::new(0, 2), Colour::PINK),
+            ],
+        )
+        .unwrap();
+    // The subscript, under both, in the shorter's pink; the rest aqua.
+    assert_eq!(mark("msub").as_deref(), Some("hue4-2"));
+    assert_eq!(mark("mo").as_deref(), Some("hue184-1"));
+    // And painted so: the rule of that value gives its background.
+    let paint = Colour::PINK.shades()[1];
+    let [r, g, b] = paint.rgb.map(f64::from);
+    let background = f
+        .window
+        .get_computed_style(&f.element("msub", 0))
+        .unwrap()
+        .unwrap()
+        .get_property_value("background-color")
+        .unwrap();
+    assert_eq!(rgba(&background), [r, g, b, paint.alpha]);
+    // Yellow, as before there were colours, is the level alone.
+    painter
+        .paint(&page, Layer::Annotations, &[Span::new(0, 4)])
+        .unwrap();
+    assert_eq!(mark("math").as_deref(), Some("1"));
 }
 
 #[wasm_bindgen_test]
@@ -1007,8 +1191,11 @@ async fn formulas_drawn_by_scripts_are_coloured_on_what_shows() {
             .get_property_value("background-color")
             .unwrap()
     };
+    let yellow = Colour::YELLOW.shades()[0];
+    let [r, g, b] = yellow.rgb;
+    let yellow = format!("rgba({r}, {g}, {b}, {})", yellow.alpha);
     for coloured in [".katex-base", "mjx-math", "span.math:not(:has(*))"] {
-        assert_eq!(background(coloured), "rgba(255, 200, 0, 0.5)", "{coloured}");
+        assert_eq!(background(coloured), yellow, "{coloured}");
     }
     // Not the blocks around them, which may be as wide as the page.
     for plain in [".katex", ".katex-html", "mjx-container"] {

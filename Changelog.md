@@ -176,6 +176,17 @@ Also, we try to adhere to the [Conventional Commits specification](https://www.c
     annotation files go into the document they came with, or alone into
     the one open. Files or a folder can be dropped anywhere, on the
     document too, where the app heard no drop before.
+  - Colours: yellow, aqua, blue and pink, a square tetrad on the OKLCH
+    colour wheel, or any hue, chosen under who you are, between your name
+    and your identifier, and kept in this browser: your annotations are
+    made in it. An annotation's own is changed in its editor, with its
+    text, one step to undo. A colour is the Recommendation's styles (§4.4): the
+    annotation's own embedded `CssStylesheet` and a `styleClass` on its
+    target; yellow is no style, as before. How dark a colour shows still
+    says how many annotations overlap, in every hue alike, by a contrast
+    of 1.3 or more each step, and where colours overlap, the shortest
+    annotation's shows. What is in focus is white on a dark band, since no
+    hue is left that no annotation could have.
   - Undo and redo, as curved arrows between **+** and the download icon,
     and on Ctrl+Z and Ctrl+Shift+Z (⌘Z and ⇧⌘Z on a Mac, and Ctrl+Y): each
     comment, highlight, edit, deletion and import into the open document

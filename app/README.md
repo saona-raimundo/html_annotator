@@ -12,8 +12,9 @@ page.
 - **Select** text: a menu offers *Comment*, which opens an editor, and
   *Highlight*. An empty comment saves a plain highlight (F2).
 - **Click** a highlight: a popover lists every annotation at that point, each
-  with *Edit* and *Delete*. Delete asks once more before it deletes (F3).
-  Where annotations overlap, the highlight is darker.
+  with *Edit*, which changes its comment and its colour, and *Delete*.
+  Delete asks once more before it deletes (F3). Where annotations overlap,
+  the highlight is darker.
 - **The sidebar** lists every annotation in document order under its
   nearest heading, with the quote and the comment. Clicking one brings it
   into view and puts it in focus; an annotation whose text is gone is listed
@@ -35,8 +36,9 @@ page.
   the hash of the file, and come back when the same file is opened again.
   It can be turned off, or forgotten for one document, in the settings.
 - **Who you are**, behind the person at the right of the bar: your name,
-  which becomes the annotations' `creator`, and an optional IRI such as an
-  ORCID iD.
+  which becomes the annotations' `creator`; your colour, yellow, aqua, blue
+  or pink or any hue with the slider, which they are made in (F9); and an
+  optional IRI such as an ORCID iD.
 - **Settings**, behind the gear: whether the page's scripts may run (off by
   default; for trusted files only), and whether this browser remembers the
   annotations, or forgets a document's.
@@ -119,20 +121,47 @@ so it cannot be checked there.
 - **Where annotations overlap, they show darker.** A word annotated inside
   an annotated paragraph would otherwise not show, since one highlight paints
   the union of its ranges. The core's `coverage` counts the annotations over
-  each stretch, and each count has its shade: translucent yellow for one,
-  then amber, orange and deep orange for two, three, and four or more, as
-  highlighter strokes are darker where they cross. Each step is a contrast
-  of 1.3 or more, by WCAG's measure, to be seen at a glance: the first
-  shades had 1.17 between one annotation and two, and an overlap was easy to
-  miss. Each shade is a highlight of its own, so that the shades never stack
+  each stretch, and each count has its shade: a translucent stroke of the
+  annotation's colour for one, and for two, three, and four or more the
+  same hue darker, as highlighter strokes are where they cross. Each step
+  is a contrast of 1.3 or more, by WCAG's measure, to be seen at a glance:
+  the first shades had 1.17 between one annotation and two, and an overlap
+  was easy to miss. Where annotations of different colours overlap, the
+  stretch is in the colour of the shortest, so that a word annotated
+  inside an annotated paragraph shows in its own, whichever was made
+  first (`coverage_with`). Each shade is a highlight of its own, so that the shades never stack
   on the browser's terms, and a formula's mark carries its shade as its
   value; inside native MathML the largest elements covered alike are
   marked. A space takes the shade it stands inside, leaving no gap: MathML
   lays a space out without height, so it casts its shade as a band the
   height of a line, clipped to its width, which changes nothing of the
-  layout, as padding would in Chrome. What is in focus is rose, a hue none
-  of the shades has, so that an annotation in focus does not look like
-  several; the shades still show through it.
+  layout, as padding would in Chrome. What is in focus is white on a dark
+  band, in no hue, since an annotation may be in any: in focus it is taken
+  neither for another colour nor for several annotations, and its own
+  colour tints the band. Its rules come last in the stylesheet, so that
+  they win on a formula marked both ways.
+- **A colour is a hue, carried as the REC's styles.** The Data Model has
+  styles (§4.4): an annotation's own `stylesheet`, an embedded
+  `CssStylesheet`, and a `styleClass` on its target naming a rule of it,
+  which the W3C's conformance suite checks. So a colour is that and
+  nothing of the tool's own, `.aqua { background-color: … }` and
+  `"styleClass": "aqua"`, or `hue-217` for another hue, and a tool that
+  renders styles shows it. Yellow, the colour of the first highlights, is
+  no style at all, so that yellow annotations are written as they were.
+  Only the hue is the reader's: lightness, chroma and opacity show how
+  many annotations overlap (`html_annotator::colour`). The four named are
+  a square tetrad, a quarter turn apart from yellow on the OKLCH wheel,
+  which is perceptually even: as far apart as four hues can be. A hue
+  too pale to show at yellow's lightness, as blue and pink are, starts
+  darker, and every hue steps by the same contrast, checked for all 360 in
+  the core's tests. The colour is chosen under who you are, between your
+  name and your identifier, and kept in this browser as they are: an
+  annotation is made in its maker's colour, as it is made under their
+  name, and keeps both when they change. An annotation's colour is changed
+  in its editor, with its text, on *Save*, one step to undo; *Cancel*
+  forgets what was picked. The menu after a selection offers no colour,
+  since what it makes is in its maker's, nor does the editor of a new
+  comment; the popover shows what was made.
 - **A selection inside one MathML formula quotes that part of it.** The
   specification made formulas atomic until the first review, when a reader
   wanted to comment on the summand of a display formula alone. It now says
@@ -244,10 +273,11 @@ the app's floor rather than the core's.
   how the app works were mixed in one menu. Now each has its own icon, as
   editors have them: a panel for the sidebar, filled while it shows; a gear
   for how the app treats documents, its scripts and what this browser
-  keeps; and a person for who you are, name and identifier, its tooltip
-  saying the name. The icons are inline SVG in one style (`icons.rs`): 20
-  units square, outlined in the text's colour, rounded at the ends. Each
-  control is named for assistive technology by its label, not its picture.
+  keeps; and a person for who you are, name, colour and identifier, its
+  tooltip saying the name. The icons are inline SVG in one style
+  (`icons.rs`): 20 units square, outlined in the text's colour, rounded at
+  the ends. Each control is named for assistive technology by its label,
+  not its picture.
 - **Undo and redo walk the reader's changes, a document at a time.** Each
   change to the annotations is a step: a comment, a highlight, a change to
   a comment, a deletion, and an import into the open document, however many

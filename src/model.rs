@@ -134,6 +134,11 @@ pub struct Annotation {
     pub creator: Option<OneOrMany<AgentRef>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generator: Option<OneOrMany<AgentRef>>,
+    /// The REC's styles (§4.4): this tool's colours as an embedded
+    /// `CssStylesheet`, or another tool's stylesheet as it came. Read with
+    /// the targets' `styleClass` by [`Annotation::colour`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stylesheet: Option<Value>,
     /// The REC's shorthand for a plain-text body. Read, never written.
     #[serde(rename = "bodyValue", default, skip_serializing_if = "Option::is_none")]
     pub body_value: Option<String>,
@@ -171,6 +176,7 @@ impl Annotation {
             modified: None,
             creator: creator.map(|agent| OneOrMany::One(AgentRef::Agent(agent))),
             generator: Some(OneOrMany::One(AgentRef::Agent(Agent::software(GENERATOR)))),
+            stylesheet: None,
             body_value: None,
             body: None,
             target: OneOrMany::One(Target::Specific(target)),
@@ -376,6 +382,9 @@ impl TextualBody {
 // --------------------------------------------------------------------- target
 
 /// A target: the part of a document an annotation is about.
+// Larger than `Other` by its selectors and classes; not boxed, for the
+// reasons given on `Body`.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Target {
@@ -400,6 +409,13 @@ pub struct SpecificResource {
     pub state: Option<OneOrMany<State>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selector: Option<OneOrMany<Selector>>,
+    /// The classes of the annotation's stylesheet that style this part.
+    #[serde(
+        rename = "styleClass",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub style_class: Option<OneOrMany<String>>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -411,6 +427,7 @@ impl SpecificResource {
             source: Value::String(source),
             state: state.map(OneOrMany::One),
             selector: Some(OneOrMany::Many(selectors)),
+            style_class: None,
             extra: Map::new(),
         }
     }
