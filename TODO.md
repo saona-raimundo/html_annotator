@@ -1,0 +1,105 @@
+# To do
+
+The features to come, in the order they are to be built, each with a
+draft plan. As [CLAUDE.md](CLAUDE.md) asks, each is checked against the W3C
+specifications before it is designed, and comes with tests that fail
+without it. Section numbers are the
+[Web Annotation Data Model](https://www.w3.org/TR/annotation-model/)'s.
+
+## 1. Keyboard navigation and touch
+
+The interface only: nothing changes in what is written, so the W3C model
+is not concerned.
+
+- **The sidebar as a list to move through.** Its entries take the focus in
+  turn: ↑ and ↓, Home and End, move from one to the next and bring each
+  into view in the document, as a click does; Enter edits it; Delete
+  deletes it, asking once more. Tab reaches its buttons.
+- **The next and previous annotation from anywhere**: `j` and `k`, in the
+  app or in the document, outside text fields, as in mail and feed
+  readers. They move through the sidebar's entries, or, with the sidebar
+  hidden, open each one's popover.
+- **Annotating from the keyboard.** Text selected by keys (Shift and the
+  arrows, with caret browsing, F7) shows the menu as a selection by the
+  mouse does; with text selected, `c` comments on it and `h` highlights it.
+- **Focus that follows.** An overlay opened from the keyboard takes the
+  focus, and Escape gives it back where it was.
+- **A selection made by touch.** Its handles move without any pointer
+  event reaching the page, so the menu waits for the selection to rest
+  (`selectionchange`) rather than for a pointer to be lifted.
+- **No hover needed.** What shows on hover, an entry's *Edit* and
+  *Delete*, shows where the device has no hover.
+- **Targets for a finger**: 44 pixels where the pointer is coarse.
+- Tests: each key, the focus moving and coming back, a selection with no
+  pointer event showing the menu; the media rules checked in Chrome's
+  touch emulation by hand, since the test runner cannot emulate them.
+
+## 2. Comments on an element: the document, an element, a figure's region
+
+**W3C: yes.** A target with no selector is the whole document (§3.1, the
+Recommendation's first example). An element is selected by a
+`CssSelector` (§4.2.2), an `XPathSelector` (§4.2.3), or its id as a
+`FragmentSelector` (§4.2.1), several at once for the same element. A
+region of a figure is the element's selector refined (§4.2.9) by a media
+fragment, `xywh=percent:…` (§4.2.1).
+
+- **Picking an element**, as the browsers' *Pick an element*
+  (Ctrl+Shift+C in Firefox's developer tools): while picking, the element
+  under the pointer is outlined, with its tag and id; a click takes it,
+  Escape gives up. The arrows could climb to the parent or go down to a
+  child. Started from the bar, or a key.
+- **Where it stands**: at the beginning of the element, which places it in
+  reading order, under its heading, in the sidebar and the Markdown
+  export alike.
+- **How it shows**: a margin round the element in the comment's colour,
+  outside its box (`outline` or `box-shadow`), so the layout does not
+  move; a click on it opens the popover. Elements inside one another nest
+  their margins.
+- **Finding it again**: by id first, which Quarto gives labelled figures,
+  tables and sections (`#fig-…`, `#tbl-…`), then by a CSS path of
+  `:nth-of-type` steps from the nearest ancestor with an id; unanchored
+  when neither finds it.
+- **A note on the whole document**, from the top of the sidebar, listed
+  first there and in the export.
+- **A region of a figure**: once an image is picked, a rectangle dragged on
+  it.
+- Core: element selectors and `refinedBy` typed in the model (they land in
+  `Other` today), a target's kind (document, element, text), and placing
+  by an offset the interface gives. DOM layer: the picker, a selector for
+  an element, anchoring one, the margins, hit-testing them. Schema tests
+  for each kind of target.
+- Open: how the picker is reached on touch, where there is no pointer to
+  hover with.
+
+## 3. Replies
+
+**W3C: yes.** A reply is an annotation with the motivation `replying`
+(§3.3.5) whose target is the annotation it answers, by its id; it travels
+in the same files, and import merges replies from several people by id.
+
+Decided:
+
+- one flat thread per comment, in time order: a reply to a reply joins the
+  thread of the comment it began from;
+- deleting a comment deletes its whole thread, one step to undo;
+- in the Markdown export, replies are indented under their comment.
+
+- Core: making a reply; threads from the annotations (each reply under the
+  comment it ends at, by `created`); placing leaves replies to their
+  comment rather than anchoring them; the Markdown export. A schema test
+  for a reply.
+- Interface: the popover and the sidebar show each thread; *Reply* opens
+  an editor; a reply is edited and deleted as a comment is; a reply whose
+  comment is gone is listed under *Unanchored*.
+- Open: whether a highlight with no comment can be replied to.
+
+## Later, to discuss: suggested edits
+
+Replace X with Y, add X, remove X. **W3C**: the motivation `editing`
+(§3.3.5), "to request a change or edit to the Target", with the new text
+as the body.
+
+To discuss: how an insertion is targeted, since a quote must quote
+something (the words on either side?); how the Markdown export shows each
+kind, ~~X~~ → Y; whether an author can mark one as applied, which the
+model has no property for (a tag, or a reply).
