@@ -167,6 +167,20 @@ details[open] > summary.icon-button {
 	outline: none;
 }
 
+/* Undo and redo, side by side as the tools are; faint when there is
+   nothing to undo or redo. */
+.bar .history {
+	display: flex;
+	gap: 0.25rem;
+}
+
+.icon-button:disabled {
+	opacity: 0.35;
+	cursor: default;
+	background: transparent;
+	border-color: transparent;
+}
+
 /* One style for every icon (icons.rs): outlined in the text's colour. */
 .icon {
 	width: 1.25rem;

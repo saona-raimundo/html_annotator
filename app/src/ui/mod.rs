@@ -1,5 +1,6 @@
 //! The interface: open a document, select to comment, click to read, edit
-//! and delete, and a sidebar listing it all. F1 to F4 of the specification.
+//! and delete, undo and redo, and a sidebar listing it all. F1 to F4 and F8
+//! of the specification.
 //!
 //! The W3C annotations are the state. [`Ui::annotations`] holds them exactly
 //! as they will be exported, and everything on screen is derived from them
@@ -8,6 +9,7 @@
 
 mod files;
 mod folder;
+mod history;
 mod icons;
 pub mod incoming;
 mod overlays;
@@ -225,6 +227,8 @@ pub struct Ui {
     /// Annotation files chosen with a document, by name, and their text:
     /// added to it once it is shown.
     pending: StoredValue<Vec<(String, String)>>,
+    /// The reader's changes to the annotations, to undo and redo.
+    pub history: RwSignal<history::History>,
 }
 
 impl Ui {
@@ -292,6 +296,7 @@ impl Ui {
             choices: RwSignal::new(Vec::new()),
             sidebar: RwSignal::new(sidebar::Layout::load()),
             pending: StoredValue::new(Vec::new()),
+            history: RwSignal::new(history::History::default()),
         }
     }
 
@@ -368,6 +373,8 @@ impl Ui {
         self.reading.set(None);
         self.restored.set(None);
         self.annotations.set(Vec::new());
+        // A document starts a history of its own, from what it comes with.
+        self.history.set(history::History::default());
         let (bytes, carried) = match embed::extract(&bytes) {
             Some((original, json)) => (original, Some(json)),
             None => (bytes, None),
@@ -495,6 +502,10 @@ impl Ui {
             Listener::new(&document, "pointerup", move |event| {
                 let pointer: &web_sys::MouseEvent = event.unchecked_ref();
                 ui.pointer(f64::from(pointer.client_x()), f64::from(pointer.client_y()));
+            }),
+            // Undo and redo answer their keys in the document too.
+            Listener::new(&document, "keydown", move |event| {
+                history::shortcut(&ui, event.unchecked_ref());
             }),
             Listener::new(&document, "keyup", move |event| {
                 let key: &web_sys::KeyboardEvent = event.unchecked_ref();
@@ -708,12 +719,24 @@ impl Ui {
         match self.overlay.get_untracked() {
             Overlay::Editor(Editing::New(span)) => self.create(span, &draft),
             Overlay::Editor(Editing::Existing(id)) => {
-                let now = now();
-                self.annotations.update(|annotations| {
-                    if let Some(annotation) = annotations.iter_mut().find(|a| a.id == id) {
-                        annotation.set_comment(&draft, now);
-                    }
+                // Saved as it was, it is left as it was, its date included:
+                // nothing to undo.
+                let unchanged = self.annotations.with_untracked(|annotations| {
+                    annotations
+                        .iter()
+                        .find(|a| a.id == id)
+                        .is_some_and(|a| a.comment().unwrap_or_default() == draft.trim())
                 });
+                if !unchanged {
+                    let now = now();
+                    self.record("the change to a comment", || {
+                        self.annotations.update(|annotations| {
+                            if let Some(annotation) = annotations.iter_mut().find(|a| a.id == id) {
+                                annotation.set_comment(&draft, now);
+                            }
+                        });
+                    });
+                }
                 self.overlay.set(Overlay::None);
             }
             Overlay::None | Overlay::Menu(_) | Overlay::Popover { .. } => {}
@@ -732,8 +755,15 @@ impl Ui {
             selection.into_target(reading.source.clone(), reading.identity.modified.clone());
         let creator = self.settings.with_untracked(Settings::creator);
         let annotation = Annotation::new(uuid(), now(), creator, target, comment);
-        self.annotations
-            .update(|annotations| annotations.push(annotation));
+        let what = if comment.trim().is_empty() {
+            "the new highlight"
+        } else {
+            "the new comment"
+        };
+        self.record(what, || {
+            self.annotations
+                .update(|annotations| annotations.push(annotation));
+        });
         self.frame.with_value(|frame| {
             if let Some(Ok(Some(selection))) = frame.as_ref().map(|f| f.window.get_selection()) {
                 let _ = selection.remove_all_ranges();
@@ -752,8 +782,10 @@ impl Ui {
     }
 
     pub fn delete(&self, id: &str) {
-        self.annotations
-            .update(|annotations| annotations.retain(|a| a.id != id));
+        self.record("the deletion", || {
+            self.annotations
+                .update(|annotations| annotations.retain(|a| a.id != id));
+        });
         self.confirming.set(None);
         self.overlay.update(|overlay| match overlay {
             Overlay::Popover { ids, .. } => {
@@ -856,9 +888,11 @@ pub fn App() -> impl IntoView {
     };
     let pressed = window_event_listener(leptos::ev::pointerdown, move |ev| outside(ev.target()));
     let focused = window_event_listener(leptos::ev::focusin, move |ev| outside(ev.target()));
-    let escape = window_event_listener(leptos::ev::keydown, |ev| {
+    let keys = window_event_listener(leptos::ev::keydown, move |ev| {
         if ev.key() == "Escape" {
             close_menus(None);
+        } else {
+            history::shortcut(&ui, &ev);
         }
     });
     // Files dropped anywhere on the app come in, as under +; on the
@@ -868,7 +902,7 @@ pub fn App() -> impl IntoView {
     on_cleanup(move || {
         pressed.remove();
         focused.remove();
-        escape.remove();
+        keys.remove();
         over.remove();
         drop.remove();
     });
@@ -919,8 +953,8 @@ pub fn App() -> impl IntoView {
     view! {
         <header class="bar">
             <h1>"HTML annotator"</h1>
-            // What comes in and what goes out, beside the document's name;
-            // the app's own controls are at the other end.
+            // What comes in, undo and redo, and what goes out, beside the
+            // document's name; the app's own controls are at the other end.
             <details class="menu add">
                 <summary
                     class="icon-button"
@@ -977,6 +1011,7 @@ pub fn App() -> impl IntoView {
                 node_ref=folder
                 on:change=folder_picked
             />
+            <history::UndoRedo />
             <details class="menu export" class:disabled=move || ui.reading.with(Option::is_none)>
                 <summary class="icon-button" aria-label="Export" title="Export the annotations">
                     <icons::Download />

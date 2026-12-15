@@ -67,6 +67,28 @@ pub fn Plus() -> impl IntoView {
     }
 }
 
+/// Undo: an arrow that turns back over to the left, as editors draw it.
+#[component]
+pub fn Undo() -> impl IntoView {
+    view! {
+        <svg class="icon" viewBox="0 0 20 20" aria-hidden="true">
+            <path d="M3 5.5v5h5" />
+            <path d="M17.1 14.5a7.5 7.5 0 0 0-12.8-5.3L3 10.5" />
+        </svg>
+    }
+}
+
+/// Redo: the same arrow, turning over to the right.
+#[component]
+pub fn Redo() -> impl IntoView {
+    view! {
+        <svg class="icon" viewBox="0 0 20 20" aria-hidden="true">
+            <path d="M17 5.5v5h-5" />
+            <path d="M2.9 14.5a7.5 7.5 0 0 1 12.8-5.3L17 10.5" />
+        </svg>
+    }
+}
+
 /// Export: an arrow down into a tray.
 #[component]
 pub fn Download() -> impl IntoView {

@@ -25,6 +25,10 @@ page.
 - **Add annotations**, a collaborator's `.jsonld` file say, the same ways:
   with the document, or into the one open. They are merged with yours by
   id, anchored again, and what could not be read is reported (F7).
+- **Undo and redo** with the curved arrows between **+** and the download
+  icon, or with Ctrl+Z and Ctrl+Shift+Z (⌘Z and ⇧⌘Z on a Mac; Ctrl+Y
+  redoes too): every comment, highlight, edit, deletion and import into the
+  open document, a step at a time (F8).
 - **Save the HTML with its annotations** inside, as JSON-LD: one file to
   send. Opening it brings them back.
 - **Kept in this browser**: each document's annotations are remembered by
@@ -211,8 +215,8 @@ the app's floor rather than the core's.
 - **The menu offers *Highlight* beside *Comment*.** The specification asks
   for a *Comment* button whose empty comment saves a highlight; the second
   button saves that step.
-- **Delete asks once more, and there is no undo.** The second press is the
-  confirmation. Exported files remain the record to go back to.
+- **Delete asks once more, and can be undone.** The second press is the
+  confirmation, and *Undo* brings back a deletion regretted later.
 - **A click elsewhere closes the menu and the popover, not the editor**,
   which holds a draft. *Cancel* or Escape closes it.
 - **Ids are minted from `crypto.getRandomValues`**, not
@@ -222,8 +226,8 @@ the app's floor rather than the core's.
 - **One + for what comes in, one icon for what goes out.** *Open…*, *Open
   folder…*, *Sample* and *Import…* were four buttons for one act, bringing
   something in. They are one menu under **+**, beside the document's name,
-  with *Export* behind a download icon next to it; the app's own controls
-  are at the other end. The browser's file dialog picks files or a folder,
+  with *Export* behind a download icon next to it and the arrows of undo
+  and redo between the two; the app's own controls are at the other end. The browser's file dialog picks files or a folder,
   never both, so **+** has *Files…* and *Folder…*. Files are each taken for
   what they are: one HTML document opens; with other files, or other
   documents, they open as a folder of those files, so that a figure picked
@@ -244,6 +248,21 @@ the app's floor rather than the core's.
   saying the name. The icons are inline SVG in one style (`icons.rs`): 20
   units square, outlined in the text's colour, rounded at the ends. Each
   control is named for assistive technology by its label, not its picture.
+- **Undo and redo walk the reader's changes, a document at a time.** Each
+  change to the annotations is a step: a comment, a highlight, a change to
+  a comment, a deletion, and an import into the open document, however many
+  files it takes. A step keeps only the annotations it touched, before and
+  after, each with its place in the list, so a long history of small
+  changes costs little: undoing puts the before back where it was, and
+  redoing the after. A comment saved as it was is no change, and keeps its
+  date. Opening a document starts its history afresh, from what it came
+  with, kept in this browser, carried in the file or chosen beside it; the
+  settings and the sidebar are not part of it. The keys are the editors',
+  Ctrl+Z and Ctrl+Shift+Z, ⌘ on a Mac, and Ctrl+Y; they work in the
+  document as in the app, but not in a field with text, which has an undo
+  of its own. What showed an annotation that an undo takes away closes, as
+  after a deletion, and a comment being written on it is handed back in a
+  notice. The buttons' tips say what they would undo or redo.
 - **A menu closes when the reader goes elsewhere**: on a press anywhere
   outside it, in the bar, the sidebar or the document, when the focus moves
   out of it, and on Escape. A press in the document is heard in the frame,

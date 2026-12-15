@@ -176,6 +176,12 @@ Also, we try to adhere to the [Conventional Commits specification](https://www.c
     annotation files go into the document they came with, or alone into
     the one open. Files or a folder can be dropped anywhere, on the
     document too, where the app heard no drop before.
+  - Undo and redo, as curved arrows between **+** and the download icon,
+    and on Ctrl+Z and Ctrl+Shift+Z (⌘Z and ⇧⌘Z on a Mac, and Ctrl+Y): each
+    comment, highlight, edit, deletion and import into the open document
+    is a step, which keeps only the annotations it touched. Each document
+    opened has a history of its own, and text fields keep their own undo.
+    A comment saved unchanged is left as it was, its date included.
 - The phase 0 spike in `app/`, with its findings in `app/README.md`. The
   interface replaced it in phase 3.
 - The first fixture family, `tests/quarto`, from phase 0.

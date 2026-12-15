@@ -34,6 +34,8 @@ server and no account, and once opened works offline too.
 - **Add someone's annotations** by opening their `.jsonld` file with the
   document, or into the document already open. They are merged with yours,
   and whatever could not be read is reported.
+- **Undo and redo** any change to the annotations with the curved arrows
+  beside **+**, or with Ctrl+Z and Ctrl+Shift+Z (⌘Z and ⇧⌘Z on a Mac).
 - **Who you are**, behind the person icon: your name, recorded as the
   author of your annotations, and if you like an identifier such as an
   ORCID iD.

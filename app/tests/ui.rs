@@ -1658,3 +1658,285 @@ async fn a_folder_of_several_documents_asks_which() {
     );
     assert!(!app.has(".chooser"));
 }
+
+// ---------------------------------------------------------- undo and redo
+
+/// The bar's Undo or Redo.
+fn history_button(app: &Mounted<impl Sized>, label: &str) -> Element {
+    app.find(&format!(".bar .history > button[aria-label={label}]"))
+}
+
+fn click(element: Element) {
+    element.unchecked_into::<HtmlElement>().click();
+}
+
+/// Whether `element` is off.
+fn off(element: Element) -> bool {
+    element.has_attribute("disabled")
+}
+
+/// Ctrl and `key` pressed on `target`, with Shift if `shift`.
+fn chord(target: &web_sys::EventTarget, key: &str, shift: bool) {
+    let init = web_sys::KeyboardEventInit::new();
+    init.set_bubbles(true);
+    init.set_cancelable(true);
+    init.set_key(key);
+    init.set_ctrl_key(true);
+    init.set_shift_key(shift);
+    let event =
+        web_sys::KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &init).unwrap();
+    target.dispatch_event(&event).unwrap();
+}
+
+/// The comments in the sidebar, in order.
+fn comments(app: &Mounted<impl Sized>) -> Vec<String> {
+    let found = app
+        .root
+        .query_selector_all(".sidebar .entry .comment")
+        .unwrap();
+    (0..found.length())
+        .filter_map(|i| found.get(i)?.text_content())
+        .collect()
+}
+
+/// Wait for the tip of `button` to read `tip`.
+async fn tip_is(app: &Mounted<impl Sized>, button: &str, tip: &str) {
+    until(tip, || {
+        history_button(app, button)
+            .get_attribute("title")
+            .as_deref()
+            == Some(tip)
+    })
+    .await;
+}
+
+#[wasm_bindgen_test]
+async fn undo_and_redo_walk_back_and_forth_through_changes() {
+    let app = mount().await;
+    // Between + and the download icon, two arrows that turn, off while
+    // there is nothing to undo or redo.
+    let controls = app
+        .root
+        .query_selector_all(
+            ".bar details.add > summary, .bar .history > button, .bar details.export > summary",
+        )
+        .unwrap();
+    let labels: Vec<String> = (0..controls.length())
+        .filter_map(|i| {
+            controls
+                .get(i)?
+                .unchecked_into::<Element>()
+                .get_attribute("aria-label")
+        })
+        .collect();
+    assert_eq!(labels, ["Open", "Undo", "Redo", "Export"]);
+    for label in ["Undo", "Redo"] {
+        let button = history_button(&app, label);
+        assert!(button.query_selector("svg.icon").unwrap().is_some());
+        assert!(off(button), "{label} with nothing to do");
+    }
+
+    let (window, document) = app.open("toy.html", DOCUMENT).await;
+    assert!(off(history_button(&app, "Undo")));
+    // A comment, a change to it, and its deletion: three steps.
+    comment_on(&app, &window, &document, "alphabet", "finite", "First").await;
+    tip_is(&app, "Undo", "Undo the new comment (Ctrl+Z)").await;
+    app.press(".sidebar .entry", "Edit");
+    until("the editor", || app.has(".overlay.editor textarea")).await;
+    app.type_comment("Second");
+    app.press(".overlay.editor", "Save");
+    until("the change", || comments(&app) == ["Second"]).await;
+    tip_is(&app, "Undo", "Undo the change to a comment (Ctrl+Z)").await;
+    app.press(".sidebar .entry", "Delete");
+    until("the question", || {
+        app.text(".sidebar .entry").contains("Confirm delete")
+    })
+    .await;
+    app.press(".sidebar .entry", "Confirm delete");
+    until("the deletion", || app.count(".sidebar .entry") == 0).await;
+    tip_is(&app, "Undo", "Undo the deletion (Ctrl+Z)").await;
+    assert!(off(history_button(&app, "Redo")));
+
+    // Back, a step at a time.
+    click(history_button(&app, "Undo"));
+    until("the comment back", || comments(&app) == ["Second"]).await;
+    click(history_button(&app, "Undo"));
+    until("its first wording", || comments(&app) == ["First"]).await;
+    click(history_button(&app, "Undo"));
+    until("no comment", || app.count(".sidebar .entry") == 0).await;
+    until("nothing to undo", || off(history_button(&app, "Undo"))).await;
+    tip_is(&app, "Redo", "Redo the new comment (Ctrl+Shift+Z)").await;
+    // And forth.
+    click(history_button(&app, "Redo"));
+    until("the comment again", || comments(&app) == ["First"]).await;
+    click(history_button(&app, "Redo"));
+    until("its change again", || comments(&app) == ["Second"]).await;
+    tip_is(&app, "Redo", "Redo the deletion (Ctrl+Shift+Z)").await;
+
+    // A new change leaves nothing to redo.
+    select_text(&window, &document, "the value converges", "O(1");
+    until("the menu", || app.has(".overlay.menu")).await;
+    app.press(".overlay.menu", "Highlight");
+    until("the highlight", || app.count(".sidebar .entry") == 2).await;
+    tip_is(&app, "Undo", "Undo the new highlight (Ctrl+Z)").await;
+    until("nothing to redo", || off(history_button(&app, "Redo"))).await;
+    forget_everything();
+}
+
+#[wasm_bindgen_test]
+async fn undo_and_redo_answer_their_keys_except_in_text_fields() {
+    let app = mount().await;
+    let (window, document) = app.open("toy.html", DOCUMENT).await;
+    comment_on(&app, &window, &document, "alphabet", "finite", "Kept").await;
+    let outside: web_sys::EventTarget = host().body().unwrap().into();
+    let inside: web_sys::EventTarget = document.body().unwrap().into();
+    // Ctrl+Z in the app, then Ctrl+Shift+Z in the document, and back.
+    chord(&outside, "z", false);
+    until("undone", || app.count(".sidebar .entry") == 0).await;
+    chord(&inside, "Z", true);
+    until("redone", || app.count(".sidebar .entry") == 1).await;
+    chord(&inside, "z", false);
+    until("undone in the document", || {
+        app.count(".sidebar .entry") == 0
+    })
+    .await;
+    // Ctrl+Y redoes too.
+    chord(&outside, "y", false);
+    until("redone by Ctrl+Y", || app.count(".sidebar .entry") == 1).await;
+
+    // In a field with text, the keys are the field's.
+    chord(&app.find("input[name=name]"), "z", false);
+    app.press(".sidebar .entry", "Edit");
+    until("the editor", || app.has(".overlay.editor textarea")).await;
+    chord(&app.find(".overlay.editor textarea"), "z", false);
+    sleep(Duration::from_millis(100)).await;
+    assert_eq!(comments(&app), ["Kept"]);
+    forget_everything();
+}
+
+#[wasm_bindgen_test]
+async fn an_import_is_undone_whole() {
+    let app = mount().await;
+    app.open("toy.html", DOCUMENT).await;
+    let notes = format!(
+        "[{}, {}]",
+        annotation_on("alphabet"),
+        annotation_on("converges").replace("urn:uuid:sent", "urn:uuid:sent-too")
+    );
+    import(&app, "notes.jsonld", &notes);
+    until("both", || app.count(".sidebar .entry") == 2).await;
+    tip_is(&app, "Undo", "Undo the import of notes.jsonld (Ctrl+Z)").await;
+    // A comment saved as it was is left as it was, its date included: it
+    // came without one, and gets none. No step of its own.
+    app.press(".sidebar .entry", "Edit");
+    until("the editor", || app.has(".overlay.editor textarea")).await;
+    app.press(".overlay.editor", "Save");
+    until("the editor closed", || !app.has(".overlay.editor")).await;
+    tip_is(&app, "Undo", "Undo the import of notes.jsonld (Ctrl+Z)").await;
+    click(history_button(&app, "Undo"));
+    until("neither", || app.count(".sidebar .entry") == 0).await;
+    click(history_button(&app, "Redo"));
+    until("both again", || app.count(".sidebar .entry") == 2).await;
+    // Imported again, nothing changes, and there is no step to undo: the
+    // undo after it undoes the first import.
+    import(&app, "notes.jsonld", &notes);
+    until("the notice", || {
+        app.text(".notice").contains("2 already here")
+    })
+    .await;
+    click(history_button(&app, "Undo"));
+    until("neither again", || app.count(".sidebar .entry") == 0).await;
+    forget_everything();
+}
+
+#[wasm_bindgen_test]
+async fn a_document_opened_starts_a_history_of_its_own() {
+    {
+        let app = mount().await;
+        let (window, document) = app.open("toy.html", DOCUMENT).await;
+        comment_on(&app, &window, &document, "alphabet", "finite", "Kept").await;
+        comment_on(&app, &window, &document, "the value", "O(1", "Undone").await;
+        click(history_button(&app, "Undo"));
+        until("one left", || comments(&app) == ["Kept"]).await;
+        // Another document has nothing to undo or redo.
+        app.open("other.html", "<!doctype html><p>Something else.</p>")
+            .await;
+        until("a fresh history", || {
+            off(history_button(&app, "Undo")) && off(history_button(&app, "Redo"))
+        })
+        .await;
+    }
+    // What this browser kept is what the undo left, and the history of the
+    // document opened again begins with it.
+    let app = mount_again();
+    app.open("toy.html", DOCUMENT).await;
+    until("the kept comment", || comments(&app) == ["Kept"]).await;
+    assert!(off(history_button(&app, "Undo")));
+    assert!(off(history_button(&app, "Redo")));
+    forget_everything();
+}
+
+#[wasm_bindgen_test]
+async fn undoing_an_annotation_closes_what_showed_it() {
+    let app = mount().await;
+    let (window, document) = app.open("toy.html", DOCUMENT).await;
+    let outside: web_sys::EventTarget = host().body().unwrap().into();
+    comment_on(&app, &window, &document, "alphabet", "finite", "Here").await;
+    // Its popover closes.
+    let (x, y) = centre_of(&document, "alphabet");
+    release(&document, x, y);
+    until("the popover", || app.has(".overlay.popover")).await;
+    chord(&outside, "z", false);
+    until("the popover closed", || !app.has(".overlay.popover")).await;
+    // Its editor closes, and hands back the comment being written.
+    chord(&outside, "Z", true);
+    until("the annotation back", || app.count(".sidebar .entry") == 1).await;
+    app.press(".sidebar .entry", "Edit");
+    until("the editor", || app.has(".overlay.editor textarea")).await;
+    app.type_comment("Half written");
+    chord(&outside, "z", false);
+    until("the editor closed", || !app.has(".overlay.editor")).await;
+    assert!(
+        app.text(".notice")
+            .contains("Your comment was: Half written")
+    );
+    forget_everything();
+}
+
+#[wasm_bindgen_test]
+async fn an_undone_deletion_puts_the_annotation_back_in_its_place() {
+    let app = mount().await;
+    app.open("toy.html", DOCUMENT).await;
+    // Three that the document does not hold, listed as they came.
+    let notes: Vec<String> = ["one", "two", "three"]
+        .iter()
+        .map(|n| {
+            annotation_on(&format!("Nowhere {n}"))
+                .replace("urn:uuid:sent", &format!("urn:uuid:{n}"))
+        })
+        .collect();
+    import(&app, "notes.jsonld", &format!("[{}]", notes.join(", ")));
+    let quotes = || {
+        let found = app
+            .root
+            .query_selector_all(".sidebar .entry.unanchored blockquote")
+            .unwrap();
+        (0..found.length())
+            .filter_map(|i| found.get(i)?.text_content())
+            .collect::<Vec<_>>()
+    };
+    until("the three", || quotes().len() == 3).await;
+    let order = quotes();
+    app.press(".sidebar .entry[data-id='urn:uuid:two']", "Delete");
+    until("the question", || {
+        app.text(".sidebar .entry[data-id='urn:uuid:two']")
+            .contains("Confirm delete")
+    })
+    .await;
+    app.press(".sidebar .entry[data-id='urn:uuid:two']", "Confirm delete");
+    until("two left", || quotes().len() == 2).await;
+    click(history_button(&app, "Undo"));
+    until("three again", || quotes().len() == 3).await;
+    assert_eq!(quotes(), order);
+    forget_everything();
+}

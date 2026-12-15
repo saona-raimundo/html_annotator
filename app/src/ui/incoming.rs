@@ -65,9 +65,16 @@ impl Ui {
             }
             if !rest.iter().any(is_document) {
                 if !texts.is_empty() && ui.reading.with_untracked(Option::is_some) {
-                    for (name, text) in texts {
-                        ui.import_text(&name, &text);
-                    }
+                    // One step to undo, however many files.
+                    let what = match texts.as_slice() {
+                        [(name, _)] => format!("the import of {name}"),
+                        several => format!("the import of {} files", several.len()),
+                    };
+                    ui.record(what, || {
+                        for (name, text) in &texts {
+                            ui.import_text(name, text);
+                        }
+                    });
                 } else if let Some((name, _)) = texts.first() {
                     ui.notice.set(Some(format!(
                         "{name} holds annotations. Open the document they are about, \
