@@ -1,88 +1,132 @@
 # html_annotator
 
-*Working name.* Annotate HTML documents the way you annotate PDFs: open a
-local HTML file (a compiled Quarto report from a collaborator, say), highlight
-passages, attach comments, and export them, either as a standard W3C Web
-Annotation file or as a Markdown list. Nothing leaves the browser: no server,
-no account, no network requests.
+HTML annotator lets you annotate an HTML document the way you would a PDF.
+Open an HTML file from your disk, such as a report a collaborator compiled
+with Quarto, highlight passages, comment on them, and send the comments
+back: as a standard W3C Web Annotation file, as Markdown to paste into a
+message, or inside the HTML file itself.
 
-The HTML sibling of
-[pdf_annotation_extractor](https://github.com/saona-raimundo/pdf_annotation_extractor).
-That tool extracts annotations someone already made in a PDF; this one makes
-them on HTML and extracts them in the same spirit.
+**[Use it in your browser](https://saona-raimundo.github.io/html_annotator/).**
+Nothing is uploaded: the app runs as WebAssembly on your machine, needs no
+server and no account, and once opened works offline too.
 
-The design is in [Specification and plan.md](Specification%20and%20plan.md).
+## What you can do
 
-## Status
+- **Open** a document with **+** in the bar. *Files…* takes HTML documents
+  and annotation files, several at once; *Folder…* takes a report together
+  with the figures, styles and fonts beside it, as Quarto leaves them
+  without `embed-resources`; *Sample* opens an example. Files and folders
+  can also be dropped anywhere on the page.
+- **Select** text and choose *Comment* to write a comment, or *Highlight*
+  for a plain highlight.
+- **Click** a highlight to read what was said there, and to edit or delete
+  it. Where annotations overlap, the highlight is darker, so that a word
+  annotated inside an annotated paragraph still shows.
+- **The sidebar** lists every annotation in reading order, under its
+  nearest heading, with the quote, the comment, its author and date.
+  Clicking one brings it into view. An annotation whose text can no longer
+  be found is listed under *Unanchored*, never dropped. Drag the sidebar's
+  edge to resize it, or hide it with the panel icon.
+- **Export**, behind the download icon: the annotations as W3C Web
+  Annotations (`.jsonld`); as Markdown, with formulas as TeX, to download
+  or copy; or the HTML with its annotations inside, one file to send that
+  opens with them.
+- **Add someone's annotations** by opening their `.jsonld` file with the
+  document, or into the document already open. They are merged with yours,
+  and whatever could not be read is reported.
+- **Who you are**, behind the person icon: your name, recorded as the
+  author of your annotations, and if you like an identifier such as an
+  ORCID iD.
+- **Settings**, behind the gear: whether the document's own scripts may
+  run, and whether this browser keeps your annotations between visits.
 
-- **Phase 0, the spike: done.** The four checks it gates the DOM layer on, and
-  what else turned up, are in [app/README.md](app/README.md#phase-0-findings).
-  In short: the sandboxed iframe works as planned, and formulas are
-  highlighted by styling the whole `<math>` element, because neither Chromium
-  nor Firefox paints `::highlight()` on stretchy MathML operators correctly.
-- **Phase 1, the core crate: done.** The W3C model types, selectors, anchoring,
-  import and export, merging by id, `ni:` hashing. Every example annotation of
-  the Recommendation round-trips through the model unchanged.
-- **Phase 2, the DOM layer: done.** `app/src/dom.rs`: the projection read
-  from the frame with its formulas, conversion between DOM ranges and spans,
-  selections widened to whole formulas and grapheme clusters, highlights with
-  the math fallback, hit-testing, scrolling. 24 tests in `app/tests/dom.rs`
-  pass in Chromium and Firefox; its decisions are in
-  [app/README.md](app/README.md#the-dom-layers-decisions).
-- **Phase 3, the interface: done.** Open a file (F1), select to comment or
-  highlight (F2), click a highlight to read, edit or delete (F3), and a
-  sidebar in document order with an *Unanchored* group (F4); a name and IRI
-  for `creator`, and an opt-in for page scripts. `app/tests/ui.rs` drives it
-  whole in Firefox and Chrome.
-- **Phase 4, import and export: done.** The W3C `AnnotationCollection`
-  export (F5), the Markdown export with formulas as TeX, to download or copy
-  (F6), and import merged by id with a report of what could not be read
-  (F7); each document's annotations are also kept in this browser, by its
-  hash.
-- **Phase 5, fixtures and CI: done.** A corpus of three families (plain
-  HTML, a Quarto report, two versions of one for re-anchoring) checked in
-  Firefox and Chrome against what each document says ([tests/](tests/README.md));
-  every file the core writes validated against the W3C's own conformance
-  schemas; the export, import, export round trip; and a GitHub Pages deploy.
-- **Phase 6, the stretch goals: done.**
-  - *Fuzzy anchoring*: a quote whose text changed a little (a typo fixed, a
-    number corrected) is found approximately, at most one edit in ten, and
-    only where nothing else is as close; the sidebar says so.
-  - *Annotations inside the HTML*: the document saved with its annotations
-    in a `<script type="application/ld+json">`, still pure W3C data; opening
-    it takes them out again and leaves the document byte for byte as it
-    was, hash and all.
-  - *Pages that change themselves*: with the page's scripts on, the document
-    is read again whenever its scripts change its text, and every annotation
-    anchored again in what it now says.
-  - *KaTeX and MathJax*: formulas typeset by KaTeX or by MathJax 3 or 4,
-    with the page's scripts on or saved after they ran, are atomic,
-    highlighted and exported as TeX, as MathML formulas are; so is the TeX
-    Quarto leaves for MathJax, which a reader sees with scripts off.
-  - *Open folder*: a report whose figures, styles and fonts lie beside it,
-    as Quarto leaves them without `embed-resources`, opens whole, and is
-    annotated as the same document it is when opened alone.
-  - *Offline*: once opened online, the app opens without a network, from
-    what its service worker kept.
-- **After the first review.**
-  - A document opened again, or saved with its annotations and opened over
-    itself, is read again: its annotations are listed, and selecting text
-    offers to comment.
-  - Part of a MathML formula can be quoted, the summand of a sum say, and
-    the Markdown export writes it as TeX made from the formula's MathML.
-  - The sidebar is resized by dragging its edge, and hidden or shown with
-    the panel icon in the bar.
-  - The bar ends in three icons: the sidebar, the settings behind a gear,
-    and who you are behind a person. A menu closes when you click
-    elsewhere, the document included.
-  - Where annotations overlap, their highlights show darker: a word
-    annotated inside an annotated paragraph, or a summand inside an
-    annotated formula, can be seen.
-  - Everything comes in under one **+**: documents and annotation files
-    together, a folder, or the sample; and anything can be dropped on the
-    page, a folder too. Export is a download icon beside it.
+## What comes out
 
-## Layout
+The Markdown export puts each annotation under the nearest heading, quotes
+the passage, with formulas as TeX, and follows it with the comment, its
+author and date:
+
+```markdown
+# Annotations — Document title
+12 annotations · exported 2026-10-11
+
+## 3. Convergence
+
+> the value converges at rate $O(1/n)$
+
+Is this bound tight? The example in §3 suggests otherwise. — Rai, 2026-10-11
+```
+
+The `.jsonld` export is an `AnnotationCollection` in the W3C Web Annotation
+Data Model, the Recommendation of 2017, which other tools can read. Each
+annotation names its passage twice: by its exact text, with some of what
+comes before and after it, and by its position in the document's text.
+[The specification](Specification%20and%20plan.md#one-annotation) shows a
+whole one.
+
+## When the document changes
+
+Reports get recompiled after edits, and annotations find their passages
+again: by position in the very file they were made on; elsewhere by the
+quote and its context, then with whitespace ignored, and last
+approximately, allowing a small edit such as a fixed typo. The sidebar
+marks the annotations found approximately or made on another version, and
+those it cannot place stay under *Unanchored*.
+
+## Math
+
+Formulas are part of the text. HTML annotator reads MathML, as Quarto
+writes it with `html-math-method: mathml`; formulas typeset by KaTeX or by
+MathJax 3 or 4; and TeX that no script has typeset, as Quarto leaves it for
+MathJax. A selection that reaches a formula from the text around it takes
+the formula whole. Inside a MathML formula, a selection can take part of
+it, the summand of a sum say. Either way, the Markdown export writes
+formulas as TeX.
+
+## Your documents stay yours
+
+- The app sends nothing anywhere: documents and annotations stay on your
+  machine. A document that links to files online, such as a stylesheet,
+  still loads them, as it would in any browser.
+- The document is shown in a sandboxed frame, where its own scripts do not
+  run. Some documents need them, for tabs say: a setting lets them run, for
+  files you trust, and the annotations follow whatever the scripts change.
+- This browser keeps each document's annotations, under a hash of the
+  file, so that closing the tab loses nothing. This can be turned off, or
+  forgotten for one document; it never replaces an export.
+
+## Documents it reads best
+
+For whoever produces the HTML with Quarto:
+
+- `embed-resources: true` makes one file that opens whole. Without it,
+  open the folder.
+- `html-math-method: mathml` gives formulas that need no scripts and can
+  be quoted in part.
+- `canonical-url`, set to where the report is published, gives the
+  annotations that address as their source, the same for every version.
+  Otherwise a file is named by a hash of its bytes.
+
+## Browsers
+
+Tested in Firefox 162 and Chrome 159. Safari has not been tried.
+
+## Development
+
+The design and its reasons are in
+[Specification and plan.md](Specification%20and%20plan.md), the app's
+decisions in [app/README.md](app/README.md), and the changes in
+[Changelog.md](Changelog.md).
+
+```sh
+cargo test                  # the core
+cargo clippy --all-targets -- -D warnings
+cd app && just serve        # the app, at http://localhost:8080
+cd app && just test         # the browser tests, in Firefox and Chrome
+cd app && just offline      # the service worker, against a release build
+```
+
+What is where:
 
 - `src/`: the core crate. Pure Rust with no web dependencies, tested natively:
   - `model.rs`: the W3C types, which are also the file format. What the tool
@@ -112,14 +156,14 @@ The design is in [Specification and plan.md](Specification%20and%20plan.md).
 - `escalations/`: upstream bugs found along the way, each with a minimal
   reproduction.
 
-## Development
+## Licence
 
-```sh
-cargo test                  # the core
-cargo clippy --all-targets -- -D warnings
-cd app && just serve        # the app, at http://localhost:8080
-cd app && just test         # the browser tests, in Firefox and Chrome
-cd app && just offline      # the service worker, against a release build
-```
+Any of MIT, Apache-2.0, CC0-1.0 or the Unlicense, at your option.
 
-See [app/README.md](app/README.md) for the app.
+## Related
+
+HTML annotator is the HTML counterpart of
+[pdf_annotation_extractor](https://github.com/saona-raimundo/pdf_annotation_extractor),
+which extracts the highlights and comments already made in a PDF as
+Markdown or JSON. The Markdown export here follows its style, so that
+feedback on a PDF and on an HTML report reads the same.
