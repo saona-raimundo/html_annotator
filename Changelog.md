@@ -8,6 +8,9 @@ Also, we try to adhere to the [Conventional Commits specification](https://www.c
 
 ## Unreleased
 
+- Fixed: the welcome could not be scrolled, so on a phone, or zoomed in,
+  its end could not be read; it now scrolls on its own where it does not
+  fit, with less room around it on narrow screens.
 - Keyboard navigation and touch. The sidebar's entries are a list the
   keyboard moves through: one stop for Tab, ↑ and ↓, Home and End, each
   brought into view as it takes the focus; Enter edits and Delete deletes,

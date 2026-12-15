@@ -1213,35 +1213,40 @@ pub fn App() -> impl IntoView {
 fn Welcome() -> impl IntoView {
     let ui = expect_context::<Ui>();
     view! {
-        <div class="welcome">
-            <h2>"Annotate an HTML document"</h2>
-            <p>
-                "Drop an HTML file on the page, or open one with "
-                <strong>"+"</strong>
-                ": a Quarto report a collaborator sent, a saved web page. "
-                "Select text to comment on it; click a highlight to read, edit or delete."
-            </p>
-            <p>
-                "A report whose figures and styles lie in a folder beside it, "
-                <code>"report_files/"</code>
-                " for one, opens whole as a folder: drop the folder, or choose "
-                <em>"Folder…"</em>
-                ". Annotations a collaborator sent, a "
-                <code>".jsonld"</code>
-                " file, come in the same ways, with the document or into the one open."
-            </p>
-            <p>
-                "The document is shown with its scripts off, and nothing leaves this page: "
-                "there is no server and no account."
-            </p>
-            <p>
-                "From the keyboard, " <kbd>"j"</kbd> " and " <kbd>"k"</kbd>
-                " move through the annotations, and with text selected, " <kbd>"c"</kbd>
-                " comments and " <kbd>"h"</kbd> " highlights."
-            </p>
-            <p>
-                <button on:click=move |_| ui.open_sample()>"Open the sample"</button>
-            </p>
+        // A scroll of its own, so that all of it can be read where it does
+        // not fit: on a phone, or zoomed in. The stage cuts off what
+        // overflows it, for the overlays' sake.
+        <div class="welcome-area">
+            <div class="welcome">
+                <h2>"Annotate an HTML document"</h2>
+                <p>
+                    "Drop an HTML file on the page, or open one with "
+                    <strong>"+"</strong>
+                    ": a Quarto report a collaborator sent, a saved web page. "
+                    "Select text to comment on it; click a highlight to read, edit or delete."
+                </p>
+                <p>
+                    "A report whose figures and styles lie in a folder beside it, "
+                    <code>"report_files/"</code>
+                    " for one, opens whole as a folder: drop the folder, or choose "
+                    <em>"Folder…"</em>
+                    ". Annotations a collaborator sent, a "
+                    <code>".jsonld"</code>
+                    " file, come in the same ways, with the document or into the one open."
+                </p>
+                <p>
+                    "The document is shown with its scripts off, and nothing leaves this page: "
+                    "there is no server and no account."
+                </p>
+                <p>
+                    "From the keyboard, " <kbd>"j"</kbd> " and " <kbd>"k"</kbd>
+                    " move through the annotations, and with text selected, " <kbd>"c"</kbd>
+                    " comments and " <kbd>"h"</kbd> " highlights."
+                </p>
+                <p>
+                    <button on:click=move |_| ui.open_sample()>"Open the sample"</button>
+                </p>
+            </div>
         </div>
     }
 }

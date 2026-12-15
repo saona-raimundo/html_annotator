@@ -299,6 +299,15 @@ main {
 	background: #ffffff;
 }
 
+/* The welcome scrolls on its own where it does not fit, on a phone or
+   zoomed in; the stage itself cuts off what overflows it. */
+.welcome-area {
+	position: absolute;
+	inset: 0;
+	overflow: auto;
+	padding: 0 1rem;
+}
+
 .welcome {
 	max-width: 38rem;
 	margin: 3rem auto;
@@ -641,6 +650,11 @@ main.resizing iframe {
 
 	.stage {
 		min-height: 60vh;
+	}
+
+	.welcome {
+		margin: 1rem auto;
+		padding: 1.25rem;
 	}
 
 	.sidebar {

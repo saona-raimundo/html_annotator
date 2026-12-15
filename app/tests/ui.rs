@@ -2535,3 +2535,49 @@ async fn touch_needs_no_hover_and_has_targets_for_a_finger() {
         assert_eq!(size.as_deref(), Some("2.75rem"), "{selector}");
     }
 }
+
+// ---------------------------------------------------------------- the welcome
+
+/// On a phone, or zoomed in, the welcome does not fit in the stage: it
+/// scrolls, so that all of it can be read.
+#[wasm_bindgen_test]
+async fn the_welcome_scrolls_where_it_does_not_fit() {
+    let app = mount().await;
+    // The app on a small screen.
+    let style = app.root.style();
+    style.set_property("inset", "0 auto auto 0").unwrap();
+    style.set_property("width", "360px").unwrap();
+    style.set_property("height", "320px").unwrap();
+    sleep(Duration::from_millis(50)).await;
+    let last = app.find(".welcome > p:last-child");
+    // The nearest box that cuts it off lets the reader scroll to it.
+    let stage = app.find(".stage");
+    let mut scroller = last.parent_element().unwrap();
+    while scroller.scroll_height() <= scroller.client_height()
+        && !scroller.is_same_node(Some(&stage))
+    {
+        scroller = scroller.parent_element().unwrap();
+    }
+    assert!(
+        scroller.scroll_height() > scroller.client_height(),
+        "the welcome fits after all"
+    );
+    let window = web_sys::window().unwrap();
+    let overflow = computed(&window, &scroller, "overflow-y");
+    assert!(
+        matches!(overflow.as_str(), "auto" | "scroll"),
+        "cut off by `overflow-y: {overflow}` on .{}, which a reader cannot scroll",
+        scroller.class_name()
+    );
+    // Scrolled to the end, its last line shows.
+    scroller.set_scroll_top(scroller.scroll_height());
+    sleep(Duration::from_millis(20)).await;
+    let (bottom, end) = (
+        last.get_bounding_client_rect().bottom(),
+        scroller.get_bounding_client_rect().bottom(),
+    );
+    assert!(
+        bottom <= end + 1.0,
+        "its end at {bottom}, the box's at {end}"
+    );
+}
