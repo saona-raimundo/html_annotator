@@ -236,6 +236,21 @@ so it cannot be checked there.
   wrapping ranges in elements would split the Text nodes the projection is
   mapped to. Such a browser gets an error message instead.
 
+- **An element is found again by a CSS selector made of its id, or a path
+  from the nearest id.** `dom::css_path` gives `#id` when that id is the
+  element's alone and needs no escaping, as Quarto's `#fig-…` and
+  `#tbl-…`; else `tag:nth-of-type(n)` steps from the nearest ancestor with
+  one, or from the body. An id survives edits around the element, and a
+  path from a near id survives edits elsewhere; a path from the root
+  would not. `dom::find` gives the element back, or nothing, the selector
+  being invalid included.
+- **An element commented on gets a margin: an `outline`, outside its box**,
+  so the layout does not move, in the first shade of the comment's colour,
+  darker with each further comment on it, and in the focus's colour while
+  it is in focus. It is marked by an attribute whose value names its
+  colour and count, `hue184-1`, with one rule per pair, as the
+  highlights' are; no style of the page's own is changed.
+
 ### It is its own workspace
 
 `app/Cargo.toml` carries an empty `[workspace]` table, as the playground of
@@ -257,6 +272,21 @@ the app's floor rather than the core's.
   selection, as chat and reading apps show them: small enough to leave
   the text around readable. A tip says what each does, and the same word
   names it for assistive technology.
+- **An element is picked as the browsers' developer tools pick one**
+  (Ctrl+Shift+C in Firefox's, Ctrl+Shift+C in Chrome's): the element
+  under the pointer is outlined, dashed, with its tag and id or first class
+  above it; ↑ climbs to the parent and ↓ comes back; a click takes it, and
+  Escape, or the button again, gives up. While picking, a press selects no
+  text and a click follows no link. A tap takes what is under it, which
+  is how it works on touch, where nothing hovers. A drawing or a formula
+  is taken whole: a reader means the plot, not one of its lines.
+- **What a comment on an element quotes is its text**, as the sidebar and
+  the export show it, where an annotation on text quotes its words: a
+  figure its caption, a table its cells. An element without text, an
+  image, is quoted by its selector in the export, and the sidebar labels
+  every such entry with what the element is, `figure #fig-plot`.
+- **A note on the whole document is under the count, at the top of the
+  sidebar**, the place it is listed in, first.
 - **Delete asks once more, and can be undone.** The second press is the
   confirmation, and *Undo* brings back a deletion regretted later.
 - **A click elsewhere closes the menu and the popover, not the editor**,

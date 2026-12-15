@@ -14,7 +14,7 @@ use std::sync::Arc;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
-use super::{Ui, View, icons, settings};
+use super::{Kind, Ui, View, icons, settings};
 
 /// How much of a quote an entry shows.
 const EXCERPT: usize = 240;
@@ -256,6 +256,15 @@ pub fn Sidebar() -> impl IntoView {
                             n => format!("{n} annotations"),
                         }}
                     </h2>
+                    // A note on the whole document, which comes first.
+                    <p class="note">
+                        <button
+                            disabled=move || ui.reading.with(Option::is_none)
+                            on:click=move |_| ui.note_on_document()
+                        >
+                            "Note on the whole document"
+                        </button>
+                    </p>
                     <ol class="entries">{entries}</ol>
                     {lost}
                 }
@@ -357,6 +366,16 @@ fn Entry(view: View, stop: Signal<bool>) -> impl IntoView {
                 None => view! { <p class="comment plain">"Highlight"</p> }.into_any(),
             }}
             <p class="meta">
+                // What it is about, when not text.
+                {match &view.kind {
+                    Kind::Element { what, .. } => {
+                        Some(view! { <span class="badge about">{what.clone()}</span> }.into_any())
+                    }
+                    Kind::Document => {
+                        Some(view! { <span class="badge about">"whole document"</span> }.into_any())
+                    }
+                    Kind::Text => None,
+                }}
                 {meta(&view)}
                 {(places > 1)
                     .then(|| view! { <span class="badge">{format!("in {places} places")}</span> })}

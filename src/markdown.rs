@@ -20,6 +20,7 @@
 //! annotation that cannot be anchored has no formulas to look up, and its
 //! quote falls back to `exact`.
 
+use crate::model::About;
 use crate::outline::{Math, Outline, Piece};
 use crate::place::Placed;
 use crate::projection::Projection;
@@ -68,7 +69,12 @@ pub fn render(
                 ));
             }
         }
-        let quote = quoted(&inline(&outline.pieces(projection, first, Math::Tex)));
+        // An element is quoted by its text, a figure's caption say, or, with
+        // none, an image, by its selector; the whole document is not quoted.
+        let quote = match p.annotation.about() {
+            About::Element(css) if first.is_empty() => code(css),
+            _ => quoted(&inline(&outline.pieces(projection, first, Math::Tex))),
+        };
         out.push_str(&item(&quote, p));
     }
 
@@ -81,7 +87,11 @@ pub fn render(
                 .find_map(|target| target.quote())
                 .map(|quote| quote.exact.split_whitespace().collect::<Vec<_>>().join(" "))
                 .unwrap_or_default();
-            out.push_str(&item(&quoted(&escape_inline(&exact)), p));
+            let quote = match p.annotation.about() {
+                About::Element(css) => code(css),
+                _ => quoted(&escape_inline(&exact)),
+            };
+            out.push_str(&item(&quote, p));
         }
     }
     out
@@ -170,6 +180,11 @@ fn escape_inline(text: &str) -> String {
 /// Inline-escaped text, made safe at the start of a blockquote: what follows
 /// `> ` is parsed as blocks, and `# `, `- ` or `1. ` there would make it one.
 /// The inline pass already took care of `>`, `*`, `_`, backtick and `~`.
+/// `text` as inline code, which Markdown takes as it is but for backticks.
+fn code(text: &str) -> String {
+    format!("`{}`", text.replace('`', "'"))
+}
+
 fn quoted(escaped: &str) -> String {
     escape_leading(escaped, &['#', '-', '+', '='])
 }
@@ -201,6 +216,7 @@ fn escape_leading(text: &str, markers: &[char]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::anchor::{Anchoring, Method, Unanchored};
     use crate::model::{
         Agent, Annotation, OneOrMany, Selector, SpecificResource, TextQuoteSelector,
     };
@@ -388,5 +404,67 @@ mod tests {
         highlight.body = None;
         highlight.motivation = Some(OneOrMany::One("highlighting".to_string()));
         assert!(rendered(&[highlight]).contains("> Plain words\n\n— 2026-10-11\n"));
+    }
+
+    #[test]
+    fn a_note_on_the_document_leads_and_an_element_is_quoted_by_its_text_or_selector() {
+        let (projection, outline) = document();
+        let made = |id: &str, target: SpecificResource, comment: &str| {
+            Annotation::new(
+                id.to_string(),
+                "2026-10-11T14:02:11Z".to_string(),
+                None,
+                target,
+                comment,
+            )
+        };
+        let note = made(
+            "urn:note",
+            SpecificResource::whole(HERE.to_string(), None),
+            "Clear overall.",
+        );
+        let figure = made(
+            "urn:figure",
+            SpecificResource::element(HERE.to_string(), None, "#fig-1".to_string()),
+            "Log scale?",
+        );
+        let image = made(
+            "urn:image",
+            SpecificResource::element(HERE.to_string(), None, "#fig-2 > img".to_string()),
+            "Too small.",
+        );
+        let lost = made(
+            "urn:lost",
+            SpecificResource::element(HERE.to_string(), None, "#fig-9".to_string()),
+            "Gone.",
+        );
+        let at = |annotation, spans: Vec<Span>, method| Placed {
+            annotation,
+            anchoring: Anchoring::Anchored { spans, method },
+            heading: None,
+            on_this_document: true,
+        };
+        let mut placed = vec![
+            at(&note, vec![Span::new(0, 0)], Method::Document),
+            // "Plain words here." as the figure's caption.
+            at(&figure, vec![Span::new(92, 109)], Method::Element),
+            at(&image, vec![Span::new(109, 109)], Method::Element),
+        ];
+        placed[1].heading = Some(Span::new(86, 91));
+        placed[2].heading = Some(Span::new(86, 91));
+        placed.push(Placed {
+            annotation: &lost,
+            anchoring: Anchoring::Unanchored(Unanchored::NotFound),
+            heading: None,
+            on_this_document: true,
+        });
+        let out = render(&placed, &projection, &outline, "Title", "2026-10-11");
+        // The note on the document right under the title, with no quote.
+        let note_at = out.find("Clear overall.").unwrap();
+        assert!(note_at < out.find("## Notes").unwrap());
+        assert!(!out[..note_at].contains("\n> "));
+        assert!(out.contains("> Plain words here.\n\nLog scale?"));
+        assert!(out.contains("> `#fig-2 > img`\n\nToo small."));
+        assert!(out.contains("## Unanchored\n\n> `#fig-9`\n\nGone."));
     }
 }

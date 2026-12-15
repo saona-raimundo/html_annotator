@@ -8,6 +8,20 @@ Also, we try to adhere to the [Conventional Commits specification](https://www.c
 
 ## Unreleased
 
+- Comments on an element, and notes on the whole document. An element is
+  picked as the browsers' developer tools pick one: from the bar or with
+  `e`, the element under the pointer is outlined and named, ↑ and ↓ climb
+  to its parent and back, a click or a tap takes it, Escape gives up; a
+  drawing or a formula is taken whole. The comment targets it by a
+  `CssSelector` (§4.2.2), its id or a path from the nearest ancestor with
+  one, and shows as a margin round it in the comment's colour, which a
+  click opens. It stands where the element's text begins, in the sidebar,
+  labelled with what the element is, and in the exports, quoted by its
+  text or else its selector. A note on the whole document, from the top
+  of the sidebar, has a target with no selector and comes first, in the
+  sidebar and in the Markdown. The core reads both kinds of target as
+  such: `CssSelector` is typed, and `Annotation::about` says whether an
+  annotation is on text, an element or the whole document.
 - Fixed: after a deploy, the service worker forgot the old build's script
   and WebAssembly only when trunk had named them by a hash of sixteen
   digits. Trunk writes it without leading zeros, so one build in sixteen

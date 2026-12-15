@@ -70,6 +70,11 @@ pub enum Method {
     Whitespace,
     /// The quote, approximately.
     Fuzzy,
+    /// An element, by its CSS selector: found by the interface, which has
+    /// the document's elements, at the element's beginning.
+    Element,
+    /// The whole document, before everything in it.
+    Document,
 }
 
 /// Why a target could not be anchored.
@@ -686,8 +691,8 @@ mod tests {
             "http://example.org/page1.html".to_string(),
             None,
             vec![Selector::Other(serde_json::json!({
-                "type": "CssSelector",
-                "value": "#elemid > .elemclass + p"
+                "type": "XPathSelector",
+                "value": "/html/body/p[2]/table/tr[2]/td[3]/span"
             }))],
         );
         assert_eq!(

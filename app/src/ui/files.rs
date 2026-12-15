@@ -7,9 +7,7 @@
 //! of the document's bytes; it never replaces an explicit export, which is
 //! what a reader keeps and sends.
 
-use html_annotator::{
-    Annotation, Merged, collection, embed, export, import, markdown, merge, place,
-};
+use html_annotator::{Annotation, Merged, collection, embed, export, import, markdown, merge};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use wasm_bindgen::{JsCast, JsValue};
@@ -52,15 +50,11 @@ impl Ui {
         let reading = self.reading.get_untracked()?;
         let label = format!("Annotations on «{}»", self.label());
         self.annotations.with_untracked(|annotations| {
-            let ordered: Vec<Annotation> = place(
-                annotations,
-                &reading.projection,
-                &reading.outline,
-                &reading.identity,
-            )
-            .into_iter()
-            .map(|placed| placed.annotation.clone())
-            .collect();
+            let ordered: Vec<Annotation> = self
+                .placed(annotations, &reading)
+                .into_iter()
+                .map(|placed| placed.annotation.clone())
+                .collect();
             let collection = export(&ordered, uuid(), uuid(), Some(label));
             serde_json::to_string_pretty(&collection).ok()
         })
@@ -72,12 +66,7 @@ impl Ui {
         let exported = html_annotator::date(&now()).unwrap_or_default();
         let title = self.label();
         Some(self.annotations.with_untracked(|annotations| {
-            let placed = place(
-                annotations,
-                &reading.projection,
-                &reading.outline,
-                &reading.identity,
-            );
+            let placed = self.placed(annotations, &reading);
             markdown::render(
                 &placed,
                 &reading.projection,

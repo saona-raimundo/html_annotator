@@ -6,7 +6,7 @@
 //! order they were made. They are listed apart rather than dropped: an
 //! annotation that no longer finds its text still says something.
 
-use crate::anchor::{Anchoring, Unanchored, anchor};
+use crate::anchor::{Anchoring, Method, Unanchored, anchor};
 use crate::model::Annotation;
 use crate::outline::Outline;
 use crate::projection::{Projection, Span};
@@ -102,11 +102,19 @@ pub fn place_with<'a>(
         .iter()
         .map(|annotation| {
             let anchoring = anchor(annotation);
-            let heading = anchoring
-                .spans()
-                .first()
-                .and_then(|span| outline.heading_before(span.start))
-                .map(|heading| heading.span);
+            // A note on the whole document is under no heading: it comes
+            // before all of them.
+            let heading = match anchoring {
+                Anchoring::Anchored {
+                    method: Method::Document,
+                    ..
+                } => None,
+                _ => anchoring
+                    .spans()
+                    .first()
+                    .and_then(|span| outline.heading_before(span.start))
+                    .map(|heading| heading.span),
+            };
             Placed {
                 annotation,
                 heading,
@@ -262,5 +270,36 @@ mod tests {
             anchor_annotation(&two, &projection, &identity()),
             Anchoring::Unanchored(Unanchored::NotFound)
         );
+    }
+
+    #[test]
+    fn a_note_on_the_whole_document_comes_first_under_no_heading() {
+        let projection = Projection::new("Setup\nLet the alphabet be finite.");
+        let outline = Outline {
+            headings: vec![Heading {
+                span: Span::new(0, 5),
+                level: 2,
+            }],
+            formulas: vec![],
+        };
+        let text = annotation("urn:text", HERE, "alphabet");
+        let note = Annotation::new(
+            "urn:note".to_string(),
+            "2026-12-15T10:00:00Z".to_string(),
+            None,
+            SpecificResource::whole(HERE.to_string(), None),
+            "Clear overall.",
+        );
+        let annotations = [text, note];
+        let placed = place_with(&annotations, &outline, &identity(), |a| match a.about() {
+            crate::model::About::Document => Anchoring::Anchored {
+                spans: vec![Span::new(0, 0)],
+                method: Method::Document,
+            },
+            _ => anchor_annotation(a, &projection, &identity()),
+        });
+        assert_eq!(placed[0].annotation.id, "urn:note");
+        assert_eq!(placed[0].heading, None);
+        assert_eq!(placed[1].heading, Some(Span::new(0, 5)));
     }
 }

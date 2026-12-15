@@ -11,7 +11,7 @@ use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
 use super::sidebar::{clip, meta};
-use super::{Editing, Overlay, Ui, colours, icons};
+use super::{Anchor, Editing, Kind, Overlay, Ui, colours, icons};
 
 /// Width given to an overlay when keeping it inside the frame.
 const WIDTH: f64 = 340.0;
@@ -19,11 +19,17 @@ const WIDTH: f64 = 340.0;
 /// Room needed below a span before an overlay goes above it instead.
 const ROOM: f64 = 240.0;
 
-/// Where an overlay for `span` goes: under its last line, or over its first
-/// when there is no room below. `None` before the frame can measure it.
-fn place(ui: Ui, span: Span) -> Option<(f64, f64, bool)> {
+/// Where an overlay by `anchor` goes: under its text's last line, or over
+/// its first, when there is no room below; under an element, or over it.
+/// `None` before the frame can measure it, and for the whole document, which
+/// is at the top.
+fn place(ui: Ui, anchor: &Anchor) -> Option<(f64, f64, bool)> {
     ui.tick.track();
-    let rects = ui.rects(span);
+    let rects = match anchor {
+        Anchor::Text(span) => ui.rects(*span),
+        Anchor::Element(css) => ui.element_rect(css).into_iter().collect(),
+        Anchor::Document => Vec::new(),
+    };
     let (first, last) = (rects.first()?, rects.last()?);
     let (width, height) = ui.viewport();
     let left = |x: f64| x.min(width - WIDTH - 8.0).max(8.0);
@@ -34,12 +40,13 @@ fn place(ui: Ui, span: Span) -> Option<(f64, f64, bool)> {
     }
 }
 
-/// An overlay's box, placed by `span`, or at the top of the frame without
-/// one (an unanchored annotation has nowhere to point at).
+/// An overlay's box, placed by `anchor`, or at the top of the frame without
+/// one: an unanchored annotation has nowhere to point at, and the whole
+/// document is everywhere.
 #[component]
-fn Floating(span: Option<Span>, class: &'static str, children: Children) -> impl IntoView {
+fn Floating(anchor: Option<Anchor>, class: &'static str, children: Children) -> impl IntoView {
     let ui = expect_context::<Ui>();
-    let position = Memo::new(move |_| span.and_then(|span| place(ui, span)));
+    let position = Memo::new(move |_| anchor.as_ref().and_then(|anchor| place(ui, anchor)));
     view! {
         <div
             class=format!("overlay {class}")
@@ -72,7 +79,7 @@ fn Menu(span: Span) -> impl IntoView {
         // Two icons, as chat and reading apps have them over a selection: a
         // speech bubble to comment, a highlighter to highlight. Their tips,
         // and their names for assistive technology, say which.
-        <Floating span=Some(span) class="menu">
+        <Floating anchor=Some(Anchor::Text(span)) class="menu">
             <button
                 class="icon-button"
                 aria-label="Comment"
@@ -94,7 +101,7 @@ fn Menu(span: Span) -> impl IntoView {
 }
 
 #[component]
-fn Popover(at: Span, ids: Vec<String>) -> impl IntoView {
+fn Popover(at: Anchor, ids: Vec<String>) -> impl IntoView {
     let ui = expect_context::<Ui>();
     // Opened from the keyboard, it takes the focus, on its first button.
     let list = NodeRef::<leptos::html::Ol>::new();
@@ -141,7 +148,7 @@ fn Popover(at: Span, ids: Vec<String>) -> impl IntoView {
         })
         .collect_view();
     view! {
-        <Floating span=Some(at) class="popover">
+        <Floating anchor=Some(at) class="popover">
             <ol role="dialog" aria-label="Annotations here" node_ref=list>
                 {items}
             </ol>
@@ -152,20 +159,35 @@ fn Popover(at: Span, ids: Vec<String>) -> impl IntoView {
 #[component]
 fn Editor(editing: Editing) -> impl IntoView {
     let ui = expect_context::<Ui>();
-    let (span, quote, title) = match &editing {
-        Editing::New(span) => (Some(*span), ui.text(*span), "Comment"),
+    let (anchor, quote, title) = match &editing {
+        Editing::New(span) => (Some(Anchor::Text(*span)), ui.text(*span), "Comment"),
         Editing::Existing(id) => {
             let view = ui.view(id);
+            let title = match view.as_ref().map(|v| &v.kind) {
+                Some(Kind::Element { .. }) => "Edit comment on an element",
+                Some(Kind::Document) => "Edit note on the whole document",
+                _ => "Edit comment",
+            };
             (
-                view.as_ref().and_then(|v| v.spans.first().copied()),
+                view.as_ref().and_then(|v| v.anchor()),
                 view.map(|v| v.excerpt).unwrap_or_default(),
-                "Edit comment",
+                title,
             )
         }
+        Editing::NewElement(css) => (
+            Some(Anchor::Element(css.clone())),
+            ui.describe(css),
+            "Comment on an element",
+        ),
+        Editing::NewDocument => (
+            Some(Anchor::Document),
+            "The whole document".to_string(),
+            "Note on the whole document",
+        ),
     };
     let existing = match &editing {
         Editing::Existing(id) => Some(id.clone()),
-        Editing::New(_) => None,
+        Editing::New(_) | Editing::NewElement(_) | Editing::NewDocument => None,
     };
     let textarea = NodeRef::<leptos::html::Textarea>::new();
     Effect::new(move |_| {
@@ -182,7 +204,7 @@ fn Editor(editing: Editing) -> impl IntoView {
         }
     };
     view! {
-        <Floating span=span class="editor">
+        <Floating anchor=anchor class="editor">
             <div role="dialog" aria-label=title>
                 <p class="title">{title}</p>
                 <blockquote>{clip(&quote, 160)}</blockquote>

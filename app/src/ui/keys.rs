@@ -1,7 +1,7 @@
 //! The keyboard, beyond the controls' own: `j` and `k` for the next and
 //! previous annotation, from the app or the document, as mail and feed
-//! readers have them; and, with text selected, `c` to comment on it and `h`
-//! to highlight it. The sidebar's entries take ↑ and ↓ themselves
+//! readers have them; with text selected, `c` to comment on it and `h` to
+//! highlight it; and `e` to pick an element to comment on (`picker.rs`). The sidebar's entries take ↑ and ↓ themselves
 //! (`sidebar.rs`), and undo its keys (`history.rs`).
 //!
 //! The annotation the keyboard is on is [`Ui::current`]: its entry in the
@@ -29,6 +29,7 @@ pub(super) fn shortcut(ui: &Ui, event: &web_sys::KeyboardEvent) -> bool {
     match event.key().as_str() {
         "j" => ui.step(1),
         "k" => ui.step(-1),
+        "e" if ui.reading.with_untracked(Option::is_some) => ui.start_picking(),
         key @ ("c" | "h") => {
             let Overlay::Menu(span) = ui.overlay.get_untracked() else {
                 return false;
@@ -98,7 +99,7 @@ impl Ui {
             return;
         }
         self.reveal(id);
-        if let Some(&at) = self.spans_of(&[id.to_string()]).first() {
+        if let Some(at) = self.view(id).and_then(|view| view.anchor()) {
             self.focus_overlay.set_value(true);
             self.confirming.set(None);
             self.overlay.set(Overlay::Popover {

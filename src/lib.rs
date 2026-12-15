@@ -39,8 +39,8 @@
 
 pub mod model;
 pub use model::{
-    Agent, AgentRef, Annotation, Body, OneOrMany, Selector, SpecificResource, State, Target,
-    TextPositionSelector, TextQuoteSelector, TextualBody, TimeState,
+    About, Agent, AgentRef, Annotation, Body, CssSelector, OneOrMany, Selector, SpecificResource,
+    State, Target, TextPositionSelector, TextQuoteSelector, TextualBody, TimeState,
 };
 
 pub mod projection;

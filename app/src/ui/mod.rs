@@ -15,6 +15,7 @@ mod icons;
 pub mod incoming;
 mod keys;
 mod overlays;
+mod picker;
 mod settings;
 mod sidebar;
 
@@ -24,8 +25,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use html_annotator::{
-    Anchoring, Annotation, Colour, Identity, Math, Outline, Placed, Projection, Span, Unanchored,
-    anchor, anchor_annotation, embed, ni, place_with, select, timestamp,
+    About, Anchoring, Annotation, Colour, Identity, Math, Method, Outline, Placed, Projection,
+    Span, SpecificResource, Unanchored, anchor, anchor_annotation, embed, ni, place_with, select,
+    timestamp,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -113,10 +115,48 @@ pub struct View {
     /// Found only approximately: its text has changed since.
     pub approximate: bool,
     pub colour: Colour,
+    pub kind: Kind,
+}
+
+/// What an annotation is about, as the interface shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Kind {
+    /// Text: its spans are highlighted.
+    Text,
+    /// An element, by its CSS selector, and what it is to a reader, `figure
+    /// #fig-1`: a margin goes round it. Its spans are where its text lies,
+    /// or where it stands.
+    Element { css: String, what: String },
+    /// The whole document, before everything in it.
+    Document,
+}
+
+/// What an overlay is placed by.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Anchor {
+    /// Text, under its last line or over its first.
+    Text(Span),
+    /// An element, by its selector, under it or over it.
+    Element(String),
+    /// The whole document: the top of the frame.
+    Document,
 }
 
 impl View {
-    fn of(placed: &Placed, reading: &Reading) -> View {
+    /// What its overlays are placed by; `None` when it is not in this
+    /// document.
+    pub fn anchor(&self) -> Option<Anchor> {
+        match &self.kind {
+            Kind::Document => Some(Anchor::Document),
+            Kind::Element { css, .. } if self.unanchored.is_none() => {
+                Some(Anchor::Element(css.clone()))
+            }
+            Kind::Element { .. } => None,
+            Kind::Text => self.spans.first().map(|&span| Anchor::Text(span)),
+        }
+    }
+
+    fn of(placed: &Placed, reading: &Reading, kind: Kind) -> View {
         let annotation = placed.annotation;
         let spans = placed.anchoring.spans().to_vec();
         let excerpt = match spans.first() {
@@ -129,6 +169,13 @@ impl View {
                 .find_map(|target| target.quote())
                 .map(|quote| quote.exact.split_whitespace().collect::<Vec<_>>().join(" "))
                 .unwrap_or_default(),
+        };
+        // An element without text of its own, an image say, reads as what
+        // it is; the whole document as itself.
+        let excerpt = match &kind {
+            Kind::Document => "The whole document".to_string(),
+            Kind::Element { what, .. } if excerpt.trim().is_empty() => what.clone(),
+            _ => excerpt,
         };
         View {
             id: annotation.id.clone(),
@@ -154,8 +201,52 @@ impl View {
                 }
             ),
             colour: annotation.colour(),
+            kind,
             spans,
         }
+    }
+}
+
+/// How an annotation that is not about text lies in the frame's document:
+/// an element, by its selector, where its text lies, or where it stands; the
+/// whole document, before everything. `None` for text, which the core
+/// anchors.
+fn anchor_in_frame(frame: &Option<Frame>, annotation: &Annotation) -> Option<Anchoring> {
+    match annotation.about() {
+        About::Document => Some(Anchoring::Anchored {
+            spans: vec![Span::new(0, 0)],
+            method: Method::Document,
+        }),
+        About::Element(css) => Some(
+            frame
+                .as_ref()
+                .and_then(|f| {
+                    let element = dom::find(&f.document, css)?;
+                    f.page.element_span(&f.document, &element)
+                })
+                .map_or(Anchoring::Unanchored(Unanchored::NotFound), |span| {
+                    Anchoring::Anchored {
+                        spans: vec![span],
+                        method: Method::Element,
+                    }
+                }),
+        ),
+        About::Text | About::Other => None,
+    }
+}
+
+/// What `annotation` is about, as the sidebar shows it.
+fn kind_in_frame(frame: &Option<Frame>, annotation: &Annotation) -> Kind {
+    match annotation.about() {
+        About::Document => Kind::Document,
+        About::Element(css) => Kind::Element {
+            css: css.to_string(),
+            what: frame
+                .as_ref()
+                .and_then(|f| dom::find(&f.document, css))
+                .map_or_else(|| css.to_string(), |element| dom::describe(&element)),
+        },
+        About::Text | About::Other => Kind::Text,
     }
 }
 
@@ -167,7 +258,7 @@ pub enum Overlay {
     Menu(Span),
     /// The annotations under a click.
     Popover {
-        at: Span,
+        at: Anchor,
         ids: Vec<String>,
     },
     /// Writing a comment.
@@ -180,6 +271,10 @@ pub enum Editing {
     New(Span),
     /// The comment of the annotation with this id.
     Existing(String),
+    /// A comment on the element this CSS selector selects.
+    NewElement(String),
+    /// A note on the whole document.
+    NewDocument,
 }
 
 /// The loaded frame, as the DOM layer sees it.
@@ -214,8 +309,8 @@ pub struct Ui {
     /// Bumped when the frame scrolls or resizes, so that overlays measure
     /// again.
     pub tick: RwSignal<u64>,
-    /// What was picked in the sidebar, in focus for a moment.
-    flash: RwSignal<Vec<Span>>,
+    /// The annotations picked in the sidebar, in focus for a moment.
+    flash: RwSignal<Vec<String>>,
     flashes: StoredValue<u64>,
     /// Counts the changes the page's scripts make, to read it again only
     /// after the last.
@@ -253,6 +348,15 @@ pub struct Ui {
     pressing: StoredValue<bool>,
     /// Counts the selection's changes, to offer the menu after the last.
     selections: StoredValue<u64>,
+    /// Whether an element of the document is being picked to comment on
+    /// (`picker.rs`).
+    pub picking: RwSignal<bool>,
+    /// What the element under the pointer is, and its box, while picking.
+    pub hovered: RwSignal<Option<(String, Rect)>>,
+    /// That element.
+    candidate: StoredValue<Option<web_sys::Element>, LocalStorage>,
+    /// The elements climbed from with ↑, to come back down to.
+    trail: StoredValue<Vec<web_sys::Element>, LocalStorage>,
 }
 
 impl Ui {
@@ -265,6 +369,7 @@ impl Ui {
         // document each time; its anchoring only changes with the document
         // or with its target, which together are the key.
         let anchorings = StoredValue::new((0usize, HashMap::<String, Anchoring>::new()));
+        let frame = StoredValue::new_local(None::<Frame>);
         let views = Memo::new(move |_| {
             reading.with(|reading| match reading {
                 None => Vec::new(),
@@ -277,6 +382,13 @@ impl Ui {
                         }
                     });
                     place_with(annotations, &r.outline, &r.identity, |annotation| {
+                        // An element or the whole document, found in the
+                        // frame rather than by the core.
+                        if let Some(anchoring) =
+                            frame.with_value(|frame| anchor_in_frame(frame, annotation))
+                        {
+                            return anchoring;
+                        }
                         let key = format!(
                             "{}\u{0}{}",
                             annotation.id,
@@ -294,7 +406,11 @@ impl Ui {
                         anchoring
                     })
                     .iter()
-                    .map(|placed| View::of(placed, r))
+                    .map(|placed| {
+                        let kind =
+                            frame.with_value(|frame| kind_in_frame(frame, placed.annotation));
+                        View::of(placed, r, kind)
+                    })
                     .collect()
                 }),
             })
@@ -316,7 +432,7 @@ impl Ui {
             confirming: RwSignal::new(None),
             notice: RwSignal::new(None),
             restored: RwSignal::new(None),
-            frame: StoredValue::new_local(None),
+            frame,
             folder: StoredValue::new_local(None),
             choices: RwSignal::new(Vec::new()),
             sidebar: RwSignal::new(sidebar::Layout::load()),
@@ -327,6 +443,10 @@ impl Ui {
             focus_overlay: StoredValue::new(false),
             pressing: StoredValue::new(false),
             selections: StoredValue::new(0),
+            picking: RwSignal::new(false),
+            hovered: RwSignal::new(None),
+            candidate: StoredValue::new_local(None),
+            trail: StoredValue::new_local(Vec::new()),
         }
     }
 
@@ -335,14 +455,79 @@ impl Ui {
             .with_untracked(|views| views.iter().find(|view| view.id == id).cloned())
     }
 
-    /// Every span of the annotations with these ids.
+    /// Every span of the annotations about text with these ids.
     fn spans_of(&self, ids: &[String]) -> Vec<Span> {
         self.views.with(|views| {
             views
                 .iter()
-                .filter(|view| ids.contains(&view.id))
+                .filter(|view| view.kind == Kind::Text && ids.contains(&view.id))
                 .flat_map(|view| view.spans.iter().copied())
                 .collect()
+        })
+    }
+
+    /// The elements of the annotations on elements with these ids, by their
+    /// selectors, each with its annotation's colour.
+    fn elements_of(&self, ids: Option<&[String]>) -> Vec<(String, Colour)> {
+        self.views.with(|views| {
+            views
+                .iter()
+                .filter(|view| view.unanchored.is_none())
+                .filter(|view| ids.is_none_or(|ids| ids.contains(&view.id)))
+                .filter_map(|view| match &view.kind {
+                    Kind::Element { css, .. } => Some((css.clone(), view.colour)),
+                    _ => None,
+                })
+                .collect()
+        })
+    }
+
+    /// What the element `css` selects is, and what it says: for the editor
+    /// of a comment on it.
+    pub fn describe(&self, css: &str) -> String {
+        self.frame.with_value(|frame| {
+            let Some(f) = frame.as_ref() else {
+                return String::new();
+            };
+            let Some(element) = dom::find(&f.document, css) else {
+                return String::new();
+            };
+            let what = dom::describe(&element);
+            let text = f
+                .page
+                .element_span(&f.document, &element)
+                .map(|span| self.text(span))
+                .unwrap_or_default();
+            match text.trim() {
+                "" => what,
+                text => format!("{what}: {text}"),
+            }
+        })
+    }
+
+    /// The box of the element `css` selects, in the frame's viewport.
+    pub fn element_rect(&self, css: &str) -> Option<Rect> {
+        self.frame.with_value(|frame| {
+            let f = frame.as_ref()?;
+            dom::find(&f.document, css).map(|element| dom::rect_of(&element))
+        })
+    }
+
+    /// Every annotation placed in the loaded document as the sidebar places
+    /// them: elements and the whole document included, which the core
+    /// cannot find alone.
+    fn placed<'a>(&self, annotations: &'a [Annotation], reading: &Reading) -> Vec<Placed<'a>> {
+        self.frame.with_value(|frame| {
+            place_with(
+                annotations,
+                &reading.outline,
+                &reading.identity,
+                |annotation| {
+                    anchor_in_frame(frame, annotation).unwrap_or_else(|| {
+                        anchor_annotation(annotation, &reading.projection, &reading.identity)
+                    })
+                },
+            )
         })
     }
 
@@ -522,9 +707,25 @@ impl Ui {
             // A press in the document is outside every menu of the bar,
             // and a drop of files on it is for the app: the app's own window
             // never hears either.
-            Listener::new(&document, "pointerdown", move |_| {
+            Listener::new(&document, "pointerdown", move |event| {
                 close_menus(None);
-                ui.pressing.set_value(true);
+                // Picking, a press selects no text.
+                if ui.picking.get_untracked() {
+                    event.prevent_default();
+                } else {
+                    ui.pressing.set_value(true);
+                }
+            }),
+            // Picking an element: the one under the pointer is outlined, and
+            // a click takes it (`picker.rs`).
+            Listener::new(&document, "pointermove", move |event| {
+                if ui.picking.get_untracked() {
+                    let pointer: &web_sys::MouseEvent = event.unchecked_ref();
+                    ui.point(f64::from(pointer.client_x()), f64::from(pointer.client_y()));
+                }
+            }),
+            Listener::new(&document, "click", move |event| {
+                picker::clicked(&ui, &event);
             }),
             Listener::new(&document, "pointercancel", move |_| {
                 ui.pressing.set_value(false)
@@ -542,6 +743,9 @@ impl Ui {
             }),
             Listener::new(&document, "pointerup", move |event| {
                 ui.pressing.set_value(false);
+                if ui.picking.get_untracked() {
+                    return;
+                }
                 let pointer: &web_sys::MouseEvent = event.unchecked_ref();
                 ui.pointer(f64::from(pointer.client_x()), f64::from(pointer.client_y()));
             }),
@@ -549,7 +753,9 @@ impl Ui {
             // document too.
             Listener::new(&document, "keydown", move |event| {
                 let key: &web_sys::KeyboardEvent = event.unchecked_ref();
-                let _ = history::shortcut(&ui, key) || keys::shortcut(&ui, key);
+                let _ = picker::keys(&ui, key)
+                    || history::shortcut(&ui, key)
+                    || keys::shortcut(&ui, key);
             }),
             Listener::new(&document, "keyup", move |event| {
                 let key: &web_sys::KeyboardEvent = event.unchecked_ref();
@@ -635,11 +841,19 @@ impl Ui {
         let overlay = self.overlay.get_untracked();
         let moved = match overlay.clone() {
             _ if unchanged => overlay.clone(),
-            Overlay::None | Overlay::Editor(Editing::Existing(_)) => overlay.clone(),
+            Overlay::None
+            | Overlay::Editor(
+                Editing::Existing(_) | Editing::NewElement(_) | Editing::NewDocument,
+            ) => overlay.clone(),
             Overlay::Menu(span) => follow(span).map_or(Overlay::None, Overlay::Menu),
-            Overlay::Popover { at, ids } => {
-                follow(at).map_or(Overlay::None, |at| Overlay::Popover { at, ids })
-            }
+            Overlay::Popover {
+                at: Anchor::Text(at),
+                ids,
+            } => follow(at).map_or(Overlay::None, |at| Overlay::Popover {
+                at: Anchor::Text(at),
+                ids,
+            }),
+            Overlay::Popover { .. } => overlay.clone(),
             Overlay::Editor(Editing::New(span)) => match follow(span) {
                 Some(span) => Overlay::Editor(Editing::New(span)),
                 None => {
@@ -695,22 +909,57 @@ impl Ui {
         let at = self
             .frame
             .with_value(|frame| frame.as_ref().and_then(|f| f.page.hit(&f.document, x, y)));
-        let ids: Vec<String> = match at {
+        let mut ids: Vec<String> = match at {
             Some(at) => self.views.with_untracked(|views| {
                 views
                     .iter()
+                    .filter(|view| view.kind == Kind::Text)
                     .filter(|view| view.spans.iter().any(|span| span.overlaps(at)))
                     .map(|view| view.id.clone())
                     .collect()
             }),
             None => Vec::new(),
         };
-        match at {
-            Some(at) if !ids.is_empty() => {
+        // The elements commented on that the point is inside, innermost
+        // first.
+        let mut around: Vec<(f64, String, String)> = self.frame.with_value(|frame| {
+            let Some(f) = frame.as_ref() else {
+                return Vec::new();
+            };
+            let Some(under) = f.document.element_from_point(x as f32, y as f32) else {
+                return Vec::new();
+            };
+            self.views.with_untracked(|views| {
+                views
+                    .iter()
+                    .filter(|view| view.unanchored.is_none())
+                    .filter_map(|view| match &view.kind {
+                        Kind::Element { css, .. } => {
+                            let element = dom::find(&f.document, css)?;
+                            element.contains(Some(&under)).then(|| {
+                                let rect = dom::rect_of(&element);
+                                let area = (rect.right - rect.left) * (rect.bottom - rect.top);
+                                (area, view.id.clone(), css.clone())
+                            })
+                        }
+                        _ => None,
+                    })
+                    .collect()
+            })
+        });
+        around.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let anchor = match (at, around.first()) {
+            (Some(at), _) if !ids.is_empty() => Some(Anchor::Text(at)),
+            (_, Some((_, _, css))) => Some(Anchor::Element(css.clone())),
+            _ => None,
+        };
+        ids.extend(around.into_iter().map(|(_, id, _)| id));
+        match anchor {
+            Some(at) => {
                 self.confirming.set(None);
                 self.overlay.set(Overlay::Popover { at, ids });
             }
-            _ => self.dismiss(),
+            None => self.dismiss(),
         }
     }
 
@@ -719,7 +968,7 @@ impl Ui {
     /// is still selecting, and lifting it decides (`pointer`); an editor
     /// holds a draft, and is left alone.
     fn selection_changed(&self) {
-        if self.pressing.get_value() {
+        if self.pressing.get_value() || self.picking.get_untracked() {
             return;
         }
         let generation = self.selections.get_value() + 1;
@@ -798,6 +1047,25 @@ impl Ui {
         let draft = self.draft.get_untracked();
         match self.overlay.get_untracked() {
             Overlay::Editor(Editing::New(span)) => self.create(span, &draft),
+            Overlay::Editor(Editing::NewElement(css)) => {
+                if let Some(reading) = self.reading.get_untracked() {
+                    let target = SpecificResource::element(
+                        reading.source.clone(),
+                        reading.identity.modified.clone(),
+                        css,
+                    );
+                    self.make(target, &draft);
+                }
+            }
+            Overlay::Editor(Editing::NewDocument) => {
+                if let Some(reading) = self.reading.get_untracked() {
+                    let target = SpecificResource::whole(
+                        reading.source.clone(),
+                        reading.identity.modified.clone(),
+                    );
+                    self.make(target, &draft);
+                }
+            }
             Overlay::Editor(Editing::Existing(id)) => {
                 // What changed of its text and its colour, both one step to
                 // undo. Saved as it was, it is left as it was, its date
@@ -851,6 +1119,17 @@ impl Ui {
         };
         let target =
             selection.into_target(reading.source.clone(), reading.identity.modified.clone());
+        self.make(target, comment);
+        self.frame.with_value(|frame| {
+            if let Some(Ok(Some(selection))) = frame.as_ref().map(|f| f.window.get_selection()) {
+                let _ = selection.remove_all_ranges();
+            }
+        });
+    }
+
+    /// Annotate `target` with `comment`, in the reader's name and colour:
+    /// one step to undo.
+    fn make(&self, target: SpecificResource, comment: &str) {
         let creator = self.settings.with_untracked(Settings::creator);
         let colour = self.settings.with_untracked(|s| s.colour);
         let annotation =
@@ -863,11 +1142,6 @@ impl Ui {
         self.record(what, || {
             self.annotations
                 .update(|annotations| annotations.push(annotation));
-        });
-        self.frame.with_value(|frame| {
-            if let Some(Ok(Some(selection))) = frame.as_ref().map(|f| f.window.get_selection()) {
-                let _ = selection.remove_all_ranges();
-            }
         });
         self.overlay.set(Overlay::None);
     }
@@ -903,18 +1177,28 @@ impl Ui {
 
     /// Bring annotation `id` into view and put it in focus for a moment.
     pub fn reveal(&self, id: &str) {
-        let spans = self.spans_of(&[id.to_string()]);
-        let Some(&first) = spans.first() else {
+        let Some(anchor) = self.view(id).and_then(|view| view.anchor()) else {
             return;
         };
         self.frame.with_value(|frame| {
-            if let Some(f) = frame {
-                f.page.scroll_to(&f.document, first);
+            let Some(f) = frame else {
+                return;
+            };
+            match &anchor {
+                Anchor::Text(span) => f.page.scroll_to(&f.document, *span),
+                Anchor::Element(css) => {
+                    if let Some(element) = dom::find(&f.document, css) {
+                        let options = web_sys::ScrollIntoViewOptions::new();
+                        options.set_block(web_sys::ScrollLogicalPosition::Center);
+                        element.scroll_into_view_with_scroll_into_view_options(&options);
+                    }
+                }
+                Anchor::Document => {}
             }
         });
         let generation = self.flashes.get_value() + 1;
         self.flashes.set_value(generation);
-        self.flash.set(spans);
+        self.flash.set(vec![id.to_string()]);
         let ui = *self;
         set_timeout(
             move || {
@@ -924,6 +1208,23 @@ impl Ui {
             },
             FLASH,
         );
+    }
+
+    /// Mark the elements of `marks`, selectors each with its annotation's
+    /// colour, on `layer`.
+    fn mark_elements(&self, layer: Layer, marks: &[(String, Colour)]) {
+        let result = self.frame.with_value(|frame| {
+            frame.as_ref().map(|f| {
+                let found: Vec<(web_sys::Element, Colour)> = marks
+                    .iter()
+                    .filter_map(|(css, colour)| Some((dom::find(&f.document, css)?, *colour)))
+                    .collect();
+                f.painter.mark_elements(layer, &found)
+            })
+        });
+        if let Some(Err(e)) = result {
+            self.notice.set(Some(message(&e)));
+        }
     }
 
     /// Paint `marks`, spans each in its annotation's colour, on `layer`.
@@ -944,15 +1245,18 @@ pub fn App() -> impl IntoView {
     let ui = Ui::new();
     provide_context(ui);
 
-    // Every anchored annotation is painted, in its colour.
+    // Every anchored annotation is painted, in its colour: text highlighted,
+    // an element given a margin.
     Effect::new(move |_| {
         let marks: Vec<(Span, Colour)> = ui.views.with(|views| {
             views
                 .iter()
+                .filter(|view| view.kind == Kind::Text)
                 .flat_map(|view| view.spans.iter().map(|&span| (span, view.colour)))
                 .collect()
         });
         ui.paint(Layer::Annotations, &marks);
+        ui.mark_elements(Layer::Annotations, &ui.elements_of(None));
     });
     // Kept in this browser as they change, once what it kept before for
     // this document has been brought back.
@@ -973,15 +1277,17 @@ pub fn App() -> impl IntoView {
     });
     // In focus: what the popover lists, and what was just picked.
     Effect::new(move |_| {
-        let mut spans = ui.flash.get();
-        if let Overlay::Popover { ids, .. } = ui.overlay.get() {
-            spans.extend(ui.spans_of(&ids));
+        let mut ids = ui.flash.get();
+        if let Overlay::Popover { ids: listed, .. } = ui.overlay.get() {
+            ids.extend(listed);
         }
-        let marks: Vec<(Span, Colour)> = spans
+        let marks: Vec<(Span, Colour)> = ui
+            .spans_of(&ids)
             .into_iter()
             .map(|span| (span, Colour::default()))
             .collect();
         ui.paint(Layer::Focus, &marks);
+        ui.mark_elements(Layer::Focus, &ui.elements_of(Some(&ids)));
     });
 
     // A menu of the bar closes on a press anywhere outside it, when the
@@ -997,6 +1303,10 @@ pub fn App() -> impl IntoView {
     let pressed = window_event_listener(leptos::ev::pointerdown, move |ev| outside(ev.target()));
     let focused = window_event_listener(leptos::ev::focusin, move |ev| outside(ev.target()));
     let keys = window_event_listener(leptos::ev::keydown, move |ev| {
+        // While picking, the picker's keys come first (`picker.rs`).
+        if picker::keys(&ui, &ev) {
+            return;
+        }
         if ev.key() == "Escape" {
             close_menus(None);
             ui.dismiss();
@@ -1151,6 +1461,24 @@ pub fn App() -> impl IntoView {
                     }>"HTML with annotations (.html)"</button>
                 </div>
             </details>
+            // Comment on an element, picked in the document as the browsers'
+            // own *Pick an element* does.
+            <button
+                class="icon-button pick"
+                aria-label="Comment on an element"
+                title="Comment on an element: point at it in the document (e)"
+                aria-pressed=move || if ui.picking.get() { "true" } else { "false" }
+                disabled=move || ui.reading.with(Option::is_none)
+                on:click=move |_| {
+                    if ui.picking.get_untracked() {
+                        ui.stop_picking()
+                    } else {
+                        ui.start_picking()
+                    }
+                }
+            >
+                <icons::Pick />
+            </button>
             <span class="document">
                 {move || ui.opened.with(|opened| opened.as_ref().map(|o| o.name.clone()))}
             </span>
@@ -1201,6 +1529,21 @@ pub fn App() -> impl IntoView {
                     }
                 />
                 {move || (!ui.choices.with(Vec::is_empty)).then(|| view! { <folder::Chooser /> })}
+                {move || {
+                    ui.hovered
+                        .get()
+                        .map(|(label, rect)| {
+                            view! {
+                                <div
+                                    class="pick-label"
+                                    style:left=format!("{}px", rect.left.max(0.0))
+                                    style:top=format!("{}px", (rect.top - 26.0).max(0.0))
+                                >
+                                    {label}
+                                </div>
+                            }
+                        })
+                }}
                 <overlays::Overlays />
             </div>
             <sidebar::Splitter />

@@ -18,7 +18,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use html_annotator::{Agent, Annotation, Colour, Projection, Span, export, select, timestamp};
+use html_annotator::{
+    Agent, Annotation, Colour, Projection, Span, SpecificResource, export, select, timestamp,
+};
 
 fn suite() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/w3c/annotation-tests")
@@ -282,6 +284,57 @@ fn a_colour_is_the_recommendation_s_styles() {
             );
         }
     }
+}
+
+/// A comment on a figure and a note on the whole document, as the app makes
+/// them: a CSS selector, and a target that selects nothing.
+fn not_on_text() -> Vec<Annotation> {
+    let created = timestamp(1_791_727_331_000).unwrap();
+    let modified = timestamp(1_791_655_200_000);
+    vec![
+        Annotation::new(
+            "urn:uuid:4b1f2c3d-5e6f-4a7b-8c9d-0e1f2a3b4c5d".to_string(),
+            created.clone(),
+            Some(Agent::person(
+                "https://orcid.org/0000-0002-1825-0097".to_string(),
+                "Rai".to_string(),
+            )),
+            SpecificResource::element(
+                SOURCE.to_string(),
+                modified.clone(),
+                "#fig-convergence".to_string(),
+            ),
+            "Would a log scale show the rate better?",
+        ),
+        Annotation::new(
+            "urn:uuid:5c2a3b4d-6e7f-4a8b-9c0d-1e2f3a4b5c6d".to_string(),
+            created,
+            None,
+            SpecificResource::whole(SOURCE.to_string(), modified),
+            "Clear overall.",
+        ),
+    ]
+}
+
+#[test]
+fn an_element_and_the_whole_document_meet_every_must() {
+    let musts = assertions("annotations/annotationMusts.test");
+    for annotation in not_on_text() {
+        let value = serde_json::to_value(&annotation).unwrap();
+        assert_eq!(
+            failing(&musts, "must", &value),
+            Vec::<String>::new(),
+            "{}",
+            annotation.id
+        );
+    }
+    // The figure, by a CSS selector the suite recognises as one.
+    let value = serde_json::to_value(&not_on_text()[0]).unwrap();
+    let found = holding(&assertions("annotations/annotationOptionals.test"), &value);
+    assert!(
+        found.iter().any(|name| name == "4.2.2-cssSelector"),
+        "met are {found:?}"
+    );
 }
 
 #[test]

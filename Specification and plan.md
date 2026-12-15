@@ -1,6 +1,6 @@
 # HTML annotator: specification and plan
 
-*Draft, 2026-10-11; revised 2026-12-13 after a conformance review against the W3C Recommendation and narrowing math to MathML, 2026-12-14 after the first review, so that part of a formula can be quoted, and 2026-12-15 for version 0.1.0, which settles the open decisions, takes in the stretch goals and adds undo and redo (F8) and colours (F9); since then, keyboard and touch (F10).*
+*Draft, 2026-10-11; revised 2026-12-13 after a conformance review against the W3C Recommendation and narrowing math to MathML, 2026-12-14 after the first review, so that part of a formula can be quoted, and 2026-12-15 for version 0.1.0, which settles the open decisions, takes in the stretch goals and adds undo and redo (F8) and colours (F9); since then, keyboard and touch (F10) and comments on an element or the whole document (F11).*
 
 ## Summary
 
@@ -32,6 +32,7 @@ Every feature below maps onto standard constructs. The one place v1 knowingly be
 | F8 | Undo and redo | Every change to the annotations, a comment, a highlight, an edit, a deletion or an import into the open document, can be undone and redone a step at a time, with two buttons in the bar or with Ctrl+Z and Ctrl+Shift+Z (⌘ on a Mac). A document opened starts a history of its own. |
 | F9 | Colours | An annotation is yellow, aqua, blue or pink, a square tetrad on the OKLCH colour wheel, or any other hue. Each reader chooses their colour under who they are, between their name and their identifier, and their annotations are made in it; an annotation's colour is changed in its editor. Only the hue is chosen: how dark a colour shows says how many annotations overlap. Carried as the REC's styles (§4.4). |
 | F10 | Keyboard and touch | Everything can be done from the keyboard: the sidebar's entries are a list moved through with the arrows, `j` and `k` move to the next and previous annotation from anywhere, and with text selected `c` comments and `h` highlights. On touch, a selection made with a finger is offered the menu once it rests, nothing needs hover, and controls are large enough for a finger. |
+| F11 | Comments on an element or the document | An element, a figure, a table, a section, is picked as the browsers' developer tools pick one: from the bar or with `e`, the element under the pointer is outlined and named, ↑ and ↓ climb to its parent and back, and a click or a tap takes it. A comment on it shows as a margin round it in the comment's colour, and stands where its text begins. A note on the whole document, from the top of the sidebar, comes first. Carried as a `CssSelector` (§4.2.2), and a target with no selector (§3.1). |
 
 Not in v1: threaded replies, real-time collaboration, PDF or image targets, annotation tags, and any server sync. Math rendered by MathJax or KaTeX was to be left out too, with math supported only as native MathML; the stretch goals of phase 6 brought both in, and 0.1.0 has them (see Math below).
 
@@ -95,6 +96,25 @@ States are processed before selectors, as the REC requires.
 3. Otherwise repeat the search treating every whitespace run as equal, since Pandoc may re-wrap source lines when a paragraph is edited.
 4. Otherwise (stretch goal) do a fuzzy match.
 5. If all fail, mark the annotation unanchored.
+
+### Elements and the whole document
+
+A comment on an element targets it by a `CssSelector` (§4.2.2), with the same `TimeState` as a comment on text:
+
+```json
+"target": {
+  "type": "SpecificResource",
+  "source": "ni:///sha-256;f4OxZX_x_FO5LcGBSKHWXfwtSx-j1ncoSt3SABJtkGk",
+  "state": { "type": "TimeState", "sourceDate": "2026-10-10T18:20:00Z" },
+  "selector": { "type": "CssSelector", "value": "#fig-convergence" }
+}
+```
+
+The selector is the element's id when the document gives it one that no other element shares, as Quarto gives labelled figures, tables and sections (`#fig-…`, `#tbl-…`, `#sec-…`), else a path of `:nth-of-type` steps from the nearest ancestor with such an id, or from the body. It is found again by that selector, and is unanchored when the selector finds nothing. A drawing or a formula is taken whole, never one of its shapes or symbols. The comment stands where the element's text begins, which places it under its heading in the sidebar and the Markdown export; the export quotes the element's text, or its selector when it has none, as an image has none.
+
+A note on the whole document has a target with no selector, its source and state alone: the whole of the document, as a target that is only an IRI is in the REC's first example (§3.1). It comes before every heading, in the sidebar and the export.
+
+A region of a figure, a rectangle within an image, is to follow: the element's selector refined (§4.2.9) by a media fragment (§4.2.1). See `TODO.md`.
 
 ### Text projection
 

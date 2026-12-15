@@ -23,6 +23,11 @@ server and no account, and once opened works offline too.
   colour included, or delete it. Where annotations overlap, the highlight
   is darker, so that a word annotated inside an annotated paragraph still
   shows.
+- **Comment on an element**, a figure, a table, a section, with the
+  picker in the bar or `e`: the element under the pointer is outlined, ↑
+  and ↓ climb to its parent and back, and a click takes it. It gets a
+  margin in the comment's colour. A **note on the whole document**, from
+  the top of the sidebar, comes first.
 - **Colours**: yellow, aqua, blue or pink, or any hue. Your annotations
   are made in the colour chosen under who you are, and an annotation's
   colour is changed by editing it. Where annotations overlap, their colours

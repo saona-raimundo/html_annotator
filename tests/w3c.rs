@@ -15,7 +15,9 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
-use html_annotator::{Annotation, AnnotationCollection, Body, Selector, State, Target, import};
+use html_annotator::{
+    About, Annotation, AnnotationCollection, Body, Selector, State, Target, import,
+};
 
 fn dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/w3c")
@@ -126,9 +128,9 @@ fn creator_names_are_read() {
 
 #[test]
 fn what_is_not_used_is_kept_whole() {
-    // A CSS selector (21), a refined fragment selector (29) and a selector
-    // given by IRI (19) are not anchored by, and stay as they arrived.
-    for n in [19, 21, 29] {
+    // A refined fragment selector (29) and a selector given by IRI (19) are
+    // not anchored by, and stay as they arrived.
+    for n in [19, 29] {
         let anno = example(n);
         let target = anno.specific_targets().next().unwrap();
         assert!(
@@ -136,6 +138,15 @@ fn what_is_not_used_is_kept_whole() {
             "anno{n}.json"
         );
     }
+    // A CSS selector (21) selects an element, which this tool comments on.
+    let anno = example(21);
+    match anno.specific_targets().next().unwrap().selectors().next() {
+        Some(Selector::Css(css)) => assert_eq!(css.value, "#elemid > .elemclass + p"),
+        other => panic!("anno21.json: {other:?}"),
+    }
+    assert_eq!(anno.about(), About::Element("#elemid > .elemclass + p"));
+    // A target given by IRI alone is the whole document.
+    assert_eq!(example(1).about(), About::Document);
     // A Choice body is not a textual body.
     let anno = example(10);
     assert!(matches!(

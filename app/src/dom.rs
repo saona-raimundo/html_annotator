@@ -297,6 +297,14 @@ impl Page {
         Some(Span::new(start, end.max(start)))
     }
 
+    /// Where `element`'s text lies in the projection: empty, where it
+    /// stands, for an element without text, an image say.
+    pub fn element_span(&self, document: &Document, element: &Element) -> Option<Span> {
+        let range = document.create_range().ok()?;
+        range.select_node_contents(element).ok()?;
+        self.span_of(document, &range)
+    }
+
     /// The DOM range of a projection span.
     pub fn range_of(&self, document: &Document, span: Span) -> Option<Range> {
         let (start_node, start_offset) = self.boundary(span.start, true)?;
@@ -1024,6 +1032,97 @@ pub fn utf16_units_in(data: &str, code_points: usize) -> u32 {
         .sum()
 }
 
+// ------------------------------------------------------------------ elements
+
+/// A CSS selector for `element`, to find it again when the document is
+/// opened again: its id, when only it has that id, as Quarto gives labelled
+/// figures, tables and sections (`#fig-…`, `#tbl-…`); else the steps to it
+/// from the nearest ancestor with such an id, or from the body, each a tag
+/// and its place among its siblings of that tag.
+pub fn css_path(document: &Document, element: &Element) -> String {
+    let by_id = |element: &Element| {
+        let id = element.id();
+        let simple = id
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        let only = || {
+            document
+                .query_selector_all(&format!("#{id}"))
+                .is_ok_and(|found| found.length() == 1)
+        };
+        (simple && only()).then(|| format!("#{id}"))
+    };
+    if let Some(id) = by_id(element) {
+        return id;
+    }
+    let mut steps = Vec::new();
+    let mut at = element.clone();
+    loop {
+        let tag = at.local_name();
+        if tag == "body" {
+            steps.push(tag);
+            break;
+        }
+        let mut place = 1;
+        let mut before = at.previous_element_sibling();
+        while let Some(sibling) = before {
+            if sibling.local_name() == tag {
+                place += 1;
+            }
+            before = sibling.previous_element_sibling();
+        }
+        steps.push(format!("{tag}:nth-of-type({place})"));
+        let Some(parent) = at.parent_element() else {
+            break;
+        };
+        if let Some(id) = by_id(&parent) {
+            steps.push(id);
+            break;
+        }
+        at = parent;
+    }
+    steps.reverse();
+    steps.join(" > ")
+}
+
+/// The element `css` selects in `document`, if it is a selector that
+/// selects one.
+pub fn find(document: &Document, css: &str) -> Option<Element> {
+    document.query_selector(css).ok().flatten()
+}
+
+/// What `element` is, to a reader: `figure`, `image`, `table`… and its id.
+pub fn describe(element: &Element) -> String {
+    let tag = element.local_name();
+    let what = match tag.as_str() {
+        "img" | "picture" | "svg" | "canvas" => "image",
+        "figure" => "figure",
+        "table" => "table",
+        "section" | "article" => "section",
+        "p" => "paragraph",
+        "pre" | "code" => "code",
+        "ul" | "ol" | "dl" => "list",
+        "math" => "formula",
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => "heading",
+        "blockquote" => "quotation",
+        "video" | "audio" => "media",
+        _ => &tag,
+    };
+    match element.id() {
+        id if id.is_empty() => what.to_string(),
+        id => format!("{what} #{id}"),
+    }
+}
+
+/// `element`'s box in the frame's viewport.
+pub fn rect_of(element: &Element) -> Rect {
+    Rect::of(&element.get_bounding_client_rect())
+}
+
 /// The document's canonical URL, if it declares an absolute one.
 ///
 /// It becomes `target.source`, so that collaborators who annotate the
@@ -1140,6 +1239,15 @@ impl Layer {
         }
     }
 
+    /// The attribute that marks an element commented on, on this layer: its
+    /// value as `value` gives it.
+    pub fn element_attribute(self) -> &'static str {
+        match self {
+            Layer::Annotations => "data-html-annotator-element",
+            Layer::Focus => "data-html-annotator-element-focus",
+        }
+    }
+
     /// The attribute's value for `shade`: its level, `2`, and its hue but
     /// yellow's, `hue184-2`.
     pub fn value(self, shade: Shade) -> String {
@@ -1200,9 +1308,12 @@ fn shaded(layer: Layer, marks: &[(Span, Colour)]) -> Vec<(Span, Shade)> {
 /// colour nor for several annotations, and its own tints the band.
 const FOCUS: &str = "rgb(28 28 36 / 0.78)";
 const FOCUS_TEXT: &str = "white";
+/// The margin of an element in focus: the band's colour, opaque.
+const FOCUS_FRAME: &str = "rgb(28 28 36)";
 
 /// The rules of `shade` on `layer`, prose and formulas alike: `background`,
-/// and the text in `text` if given.
+/// and the text in `text` if given; and an element commented on, a margin
+/// round it in `frame`, outside its box, so that the layout does not move.
 ///
 /// Background and text colour only: Firefox paints neither
 /// `text-decoration` nor `text-shadow` on a highlight yet. A formula is
@@ -1215,7 +1326,12 @@ const FOCUS_TEXT: &str = "white";
 /// band the height of a line clipped to its width, which changes nothing of
 /// the layout. KaTeX named its boxes `base` until 0.19, and `katex-base`
 /// since.
-fn rules(layer: Layer, shade: Shade, background: &str, text: Option<&str>) -> String {
+fn rules(layer: Layer, shade: Shade, background: &str, text: Option<&str>, frame: &str) -> String {
+    let element = format!(
+        "[{}=\"{}\"] {{ outline: 3px solid {frame}; outline-offset: 2px; }}\n",
+        layer.element_attribute(),
+        layer.value(shade)
+    );
     let mark = format!("[{}=\"{}\"]", layer.attribute(), layer.value(shade));
     let text = text
         .map(|text| format!(" color: {text};"))
@@ -1226,10 +1342,27 @@ fn rules(layer: Layer, shade: Shade, background: &str, text: Option<&str>) -> St
          .katex{mark} > .katex-html > :is(.base, .katex-base),\n\
          mjx-container{mark} > :is(mjx-math, svg),\n\
          span.math{mark} {{ background-color: {background};{text} }}\n\
-         math mspace{mark} {{ box-shadow: 0 -0.3em 0 0.5em {background}; clip-path: inset(-1em 0); }}\n",
+         math mspace{mark} {{ box-shadow: 0 -0.3em 0 0.5em {background}; clip-path: inset(-1em 0); }}\n\
+         {element}",
         layer.highlight(shade)
     )
 }
+
+/// The element under the pointer while picking one to comment on, outlined
+/// as the browsers' own *Pick an element* does, and the crosshair over the
+/// whole document meanwhile, with nothing in it to select.
+const PICKING: &str = "[data-html-annotator-pick] { outline: 2px dashed rgb(47 93 158) !important; \
+     outline-offset: 2px !important; }\n\
+     html[data-html-annotator-picking], html[data-html-annotator-picking] * { cursor: crosshair !important; \
+     -webkit-user-select: none !important; user-select: none !important; }\n";
+
+/// The attribute that outlines the element under the pointer while picking.
+pub const PICK: &str = "data-html-annotator-pick";
+
+/// The attribute on the document's root while picking: a crosshair over
+/// everything, and nothing to select, since a press there points rather than
+/// selects.
+pub const PICKING_ATTRIBUTE: &str = "data-html-annotator-picking";
 
 /// The stylesheet for `colours`: the shades of each, then what is in focus,
 /// last, so that it wins where a formula is marked both ways.
@@ -1241,10 +1374,27 @@ fn stylesheet(colours: &[Colour]) -> String {
                 level: i + 1,
                 colour,
             };
-            css.push_str(&rules(Layer::Annotations, shade, &paint.css(), None));
+            let [r, g, b] = paint
+                .over_white()
+                .map(|channel| (channel * 255.0).round() as u8);
+            let frame = format!("rgb({r} {g} {b})");
+            css.push_str(&rules(
+                Layer::Annotations,
+                shade,
+                &paint.css(),
+                None,
+                &frame,
+            ));
         }
     }
-    css.push_str(&rules(Layer::Focus, Shade::of(1), FOCUS, Some(FOCUS_TEXT)));
+    css.push_str(&rules(
+        Layer::Focus,
+        Shade::of(1),
+        FOCUS,
+        Some(FOCUS_TEXT),
+        FOCUS_FRAME,
+    ));
+    css.push_str(PICKING);
     css
 }
 
@@ -1364,6 +1514,49 @@ impl Painter {
                 .filter(|(span, _)| span.overlaps(formula.span))
                 .collect();
             formula.mark(layer, &touching)?;
+        }
+        Ok(())
+    }
+
+    /// Mark the elements of `marks`, each with the colour of an annotation on
+    /// it, on `layer`, replacing what it marked before: a margin round each,
+    /// darker for each annotation more on it, in the colour of the last.
+    pub fn mark_elements(&self, layer: Layer, marks: &[(Element, Colour)]) -> Result<(), JsValue> {
+        if layer == Layer::Annotations {
+            self.style(marks.iter().map(|&(_, colour)| colour));
+        }
+        let attribute = layer.element_attribute();
+        let marked = self
+            .document
+            .query_selector_all(&format!("[{attribute}]"))?;
+        for i in 0..marked.length() {
+            if let Some(node) = marked.get(i) {
+                node.unchecked_ref::<Element>()
+                    .remove_attribute(attribute)?;
+            }
+        }
+        let mut counted: Vec<(Element, usize, Colour)> = Vec::new();
+        for (element, colour) in marks {
+            match counted
+                .iter_mut()
+                .find(|(seen, _, _)| seen.is_same_node(Some(element)))
+            {
+                Some((_, count, last)) => {
+                    *count += 1;
+                    *last = *colour;
+                }
+                None => counted.push((element.clone(), 1, *colour)),
+            }
+        }
+        for (element, count, colour) in counted {
+            let shade = match layer {
+                Layer::Annotations => Shade {
+                    level: count.min(layer.shades()),
+                    colour,
+                },
+                Layer::Focus => Shade::of(1),
+            };
+            element.set_attribute(attribute, &layer.value(shade))?;
         }
         Ok(())
     }

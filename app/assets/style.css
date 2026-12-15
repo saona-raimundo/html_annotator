@@ -576,6 +576,37 @@ blockquote {
 	color: var(--muted);
 }
 
+/* What an entry is about, when not text: an element, the whole document. */
+.badge.about {
+	color: var(--accent);
+	border-color: var(--accent);
+}
+
+/* A note on the whole document, under the count. */
+.sidebar .note {
+	margin: 0.25rem 0 0.75rem;
+}
+
+/* Picking an element: the bar's button pressed meanwhile, and what the
+   element under the pointer is, above it, as the browsers' pickers show. */
+.icon-button[aria-pressed="true"] {
+	background: var(--surface);
+	border-color: var(--accent);
+	color: var(--accent);
+}
+
+.pick-label {
+	position: absolute;
+	z-index: 9;
+	padding: 0.1rem 0.4rem;
+	border-radius: 0.25rem;
+	background: rgb(47 93 158);
+	color: white;
+	font: 0.75rem/1.4 ui-monospace, monospace;
+	pointer-events: none;
+	white-space: nowrap;
+}
+
 /* The entry the keyboard is on, and the focus where it is. */
 .entry[aria-current="true"] {
 	background: var(--surface);

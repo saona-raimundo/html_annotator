@@ -40,6 +40,18 @@ is not concerned.
 
 ## 2. Comments on an element: the document, an element, a figure's region
 
+**Done** for the whole document and an element, as planned below (see the
+Changelog); **a figure's region is next**. What differs from the plan:
+
+- One selector, a `CssSelector`: it finds the element by id or by path
+  alone, and a second selector would only have to agree with it.
+- ↑ climbs to the parent and ↓ comes back down the way it climbed; there
+  is no going down to a child not climbed from.
+- A drawing (`svg`) or a formula is taken whole, never one of its shapes or
+  symbols, which a reader rarely means and a path into would be fragile.
+- On touch, the bar's button starts picking, and a tap takes the element
+  under it.
+
 **W3C: yes.** A target with no selector is the whole document (§3.1, the
 Recommendation's first example). An element is selected by a
 `CssSelector` (§4.2.2), an `XPathSelector` (§4.2.3), or its id as a
@@ -72,8 +84,15 @@ fragment, `xywh=percent:…` (§4.2.1).
   by an offset the interface gives. DOM layer: the picker, a selector for
   an element, anchoring one, the margins, hit-testing them. Schema tests
   for each kind of target.
-- Open: how the picker is reached on touch, where there is no pointer to
-  hover with.
+- Settled: on touch, where there is no pointer to hover with, the bar's
+  button starts picking and a tap takes the element under it.
+- Still to build, the region of a figure: with an image picked, a
+  rectangle dragged on it; the target the image's `CssSelector` refined
+  (`refinedBy`, §4.2.9) by a `FragmentSelector` conforming to the media
+  fragments specification, `xywh=percent:x,y,w,h` (§4.2.1), so the region
+  survives the image being shown at another size. The core types
+  `refinedBy`; the margin becomes a box over the region; the Markdown
+  export quotes the image's alternative text and the region.
 
 ## 3. Replies
 

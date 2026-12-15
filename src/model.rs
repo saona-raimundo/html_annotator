@@ -72,6 +72,7 @@ type_name!(TextualBodyType = "TextualBody");
 type_name!(SpecificResourceType = "SpecificResource");
 type_name!(TextQuoteSelectorType = "TextQuoteSelector");
 type_name!(TextPositionSelectorType = "TextPositionSelector");
+type_name!(CssSelectorType = "CssSelector");
 type_name!(TimeStateType = "TimeState");
 
 /// A property the Recommendation lets carry one value or several.
@@ -310,6 +311,46 @@ impl Annotation {
     pub fn last_change(&self) -> Option<&str> {
         self.modified.as_deref().or(self.created.as_deref())
     }
+
+    /// What it is about, as its targets select it: text, by a quote or a
+    /// position, before an element, before the whole document.
+    pub fn about(&self) -> About<'_> {
+        if self
+            .specific_targets()
+            .any(|target| target.quote().is_some() || target.position().is_some())
+        {
+            return About::Text;
+        }
+        if let Some(css) = self.specific_targets().find_map(SpecificResource::css) {
+            return About::Element(&css.value);
+        }
+        let whole = |target: &Target| match target {
+            Target::Specific(resource) => resource.selectors().next().is_none(),
+            Target::Other(Value::String(_)) => true,
+            Target::Other(_) => false,
+        };
+        if self.target.iter().any(whole) {
+            About::Document
+        } else {
+            About::Other
+        }
+    }
+}
+
+/// What an annotation is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum About<'a> {
+    /// Text of the document, by its quote and position.
+    Text,
+    /// An element of it, a figure or a table say, by a CSS selector
+    /// (§4.2.2).
+    Element(&'a str),
+    /// The whole document: a target that selects no part of it, or names it
+    /// by its IRI alone (§3.2.1).
+    Document,
+    /// Something this tool does not show: a part selected by XPath, by a
+    /// range, a region of an image…
+    Other,
 }
 
 // ----------------------------------------------------------------------- body
@@ -421,6 +462,25 @@ pub struct SpecificResource {
 }
 
 impl SpecificResource {
+    /// The element of `source` that the CSS selector `css` selects, as the
+    /// file last modified at `modified` had it.
+    pub fn element(source: String, modified: Option<String>, css: String) -> Self {
+        SpecificResource::new(
+            source,
+            modified.map(|date| State::Time(TimeState::new(date))),
+            vec![Selector::Css(CssSelector::new(css))],
+        )
+    }
+
+    /// The whole of `source`, no part of it: what a note on the whole
+    /// document is about.
+    pub fn whole(source: String, modified: Option<String>) -> Self {
+        SpecificResource {
+            selector: None,
+            ..SpecificResource::element(source, modified, String::new())
+        }
+    }
+
     pub fn new(source: String, state: Option<State>, selectors: Vec<Selector>) -> Self {
         SpecificResource {
             kind: Some(SpecificResourceType),
@@ -448,6 +508,14 @@ impl SpecificResource {
     pub fn quote(&self) -> Option<&TextQuoteSelector> {
         self.selectors().find_map(|selector| match selector {
             Selector::TextQuote(quote) => Some(quote),
+            _ => None,
+        })
+    }
+
+    /// The first CSS selector.
+    pub fn css(&self) -> Option<&CssSelector> {
+        self.selectors().find_map(|selector| match selector {
+            Selector::Css(css) => Some(css),
             _ => None,
         })
     }
@@ -481,9 +549,32 @@ impl SpecificResource {
 pub enum Selector {
     TextQuote(TextQuoteSelector),
     TextPosition(TextPositionSelector),
-    /// A CSS, XPath, Range, Fragment or any other selector, or a reference to
+    Css(CssSelector),
+    /// An XPath, Range, Fragment or any other selector, or a reference to
     /// one, kept as it arrived.
     Other(Value),
+}
+
+/// An element, by a CSS selector (§4.2.2): what a comment on a figure or a
+/// table made here selects. `refinedBy`, and whatever else another tool
+/// gives it, is kept as it came.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CssSelector {
+    #[serde(rename = "type")]
+    kind: CssSelectorType,
+    pub value: String,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl CssSelector {
+    pub fn new(value: String) -> Self {
+        CssSelector {
+            kind: CssSelectorType,
+            value,
+            extra: Map::new(),
+        }
+    }
 }
 
 /// The quoted text with the text around it.
@@ -875,5 +966,50 @@ mod tests {
         };
         assert!(quote.extra.contains_key("refinedBy"));
         assert_eq!(serde_json::to_value(&selector).unwrap(), value);
+    }
+
+    #[test]
+    fn what_an_annotation_is_about() {
+        let made = |target: SpecificResource| {
+            Annotation::new(
+                "urn:uuid:1".to_string(),
+                "2026-12-15T10:00:00Z".to_string(),
+                None,
+                target,
+                "",
+            )
+        };
+        let source = || "ni:///sha-256;here".to_string();
+        assert_eq!(made(target()).about(), About::Text);
+        let figure = made(SpecificResource::element(
+            source(),
+            Some("2026-12-15T09:00:00Z".to_string()),
+            "#fig-convergence".to_string(),
+        ));
+        assert_eq!(figure.about(), About::Element("#fig-convergence"));
+        let json = serde_json::to_value(&figure).unwrap();
+        assert_eq!(
+            json["target"]["selector"],
+            serde_json::json!([{"type": "CssSelector", "value": "#fig-convergence"}])
+        );
+        assert_eq!(
+            json["target"]["state"]["sourceDate"],
+            "2026-12-15T09:00:00Z"
+        );
+        let note = made(SpecificResource::whole(source(), None));
+        assert_eq!(note.about(), About::Document);
+        assert!(
+            serde_json::to_value(&note).unwrap()["target"]
+                .get("selector")
+                .is_none()
+        );
+        let xpath = made(SpecificResource::new(
+            source(),
+            None,
+            vec![Selector::Other(serde_json::json!({
+                "type": "XPathSelector", "value": "/html/body/p[2]"
+            }))],
+        ));
+        assert_eq!(xpath.about(), About::Other);
     }
 }

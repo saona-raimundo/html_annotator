@@ -1226,3 +1226,119 @@ async fn mathjax_3_s_tex_is_read_from_its_own_objects() {
     set(&f.window, "MathJax", &mathjax);
     assert_eq!(f.page().formulas()[0].tex.as_deref(), Some("O(1/n)"));
 }
+
+// ---------------------------------------------------------------- elements
+
+const FIGURES: &str = "<section id='sec-a'><p>One </p><figure id='fig-1'>\
+    <img alt='plot' style='display:block;width:120px;height:60px'>\
+    <figcaption>Figure one</figcaption></figure><p>Two </p>\
+    <div><p>Three </p><p>Four </p></div></section><p>Outside </p>\
+    <p id='dup'>A </p><p id='dup'>B </p><p id='a.b'>C</p>";
+
+#[wasm_bindgen_test]
+async fn an_element_is_named_by_its_id_or_by_a_path_from_one() {
+    let f = Fixture::body(FIGURES).await;
+    let path = |selector: &str, i: u32| dom::css_path(&f.document, &f.element(selector, i));
+    // Its own id, as Quarto gives a labelled figure.
+    assert_eq!(path("figure", 0), "#fig-1");
+    // Else the steps from the nearest ancestor with one, or from the body.
+    assert_eq!(path("img", 0), "#fig-1 > img:nth-of-type(1)");
+    assert_eq!(
+        path("div p", 1),
+        "#sec-a > div:nth-of-type(1) > p:nth-of-type(2)"
+    );
+    assert_eq!(path("body > p", 0), "body > p:nth-of-type(1)");
+    // Not an id two elements share, nor one CSS would have to escape.
+    assert_eq!(path("body > p", 2), "body > p:nth-of-type(3)");
+    assert_eq!(path("body > p", 3), "body > p:nth-of-type(4)");
+    // Each finds its element again.
+    for (selector, i) in [
+        ("figure", 0),
+        ("img", 0),
+        ("div p", 1),
+        ("body > p", 2),
+        ("body > p", 3),
+    ] {
+        let element = f.element(selector, i);
+        let found = dom::find(&f.document, &dom::css_path(&f.document, &element)).unwrap();
+        assert!(found.is_same_node(Some(&element)), "{selector} {i}");
+    }
+    assert!(dom::find(&f.document, "#nothing").is_none());
+    assert!(dom::find(&f.document, "not a [selector").is_none());
+    assert_eq!(dom::describe(&f.element("figure", 0)), "figure #fig-1");
+    assert_eq!(dom::describe(&f.element("img", 0)), "image");
+}
+
+#[wasm_bindgen_test]
+async fn an_element_stands_where_its_text_begins() {
+    let f = Fixture::body(FIGURES).await;
+    let page = f.page();
+    let text = |span: Span| page.projection.get(span).unwrap().to_string();
+    // A figure: its caption.
+    let figure = page
+        .element_span(&f.document, &f.element("figure", 0))
+        .unwrap();
+    assert_eq!(text(figure), "Figure one");
+    // An image, without text: where it stands, before the caption.
+    let image = page
+        .element_span(&f.document, &f.element("img", 0))
+        .unwrap();
+    assert!(image.is_empty());
+    assert_eq!(image.start, figure.start);
+}
+
+#[wasm_bindgen_test]
+async fn an_element_commented_on_has_a_margin_in_its_colour() {
+    let f = Fixture::body(FIGURES).await;
+    let painter = Painter::install(&f.window, &f.document).unwrap();
+    let figure = f.element("figure", 0);
+    let outline = |property: &str| {
+        f.window
+            .get_computed_style(&figure)
+            .unwrap()
+            .unwrap()
+            .get_property_value(property)
+            .unwrap()
+    };
+    assert_eq!(outline("outline-style"), "none");
+    painter
+        .mark_elements(Layer::Annotations, &[(figure.clone(), Colour::AQUA)])
+        .unwrap();
+    assert_eq!(
+        figure
+            .get_attribute(Layer::Annotations.element_attribute())
+            .as_deref(),
+        Some("hue184-1")
+    );
+    assert_eq!(outline("outline-style"), "solid");
+    let [r, g, b] = Colour::AQUA.shades()[0]
+        .over_white()
+        .map(|c| (c * 255.0).round());
+    assert_eq!(rgba(&outline("outline-color")), [r, g, b, 1.0]);
+    // Two on it: darker, in the colour of the last.
+    painter
+        .mark_elements(
+            Layer::Annotations,
+            &[
+                (figure.clone(), Colour::AQUA),
+                (figure.clone(), Colour::PINK),
+            ],
+        )
+        .unwrap();
+    assert_eq!(
+        figure
+            .get_attribute(Layer::Annotations.element_attribute())
+            .as_deref(),
+        Some("hue4-2")
+    );
+    // In focus, the band's colour, over its own.
+    painter
+        .mark_elements(Layer::Focus, &[(figure.clone(), Colour::YELLOW)])
+        .unwrap();
+    assert_eq!(rgba(&outline("outline-color")), [28.0, 28.0, 36.0, 1.0]);
+    // Painted again without it, it has none.
+    painter.mark_elements(Layer::Focus, &[]).unwrap();
+    painter.mark_elements(Layer::Annotations, &[]).unwrap();
+    assert!(!figure.has_attribute(Layer::Annotations.element_attribute()));
+    assert_eq!(outline("outline-style"), "none");
+}

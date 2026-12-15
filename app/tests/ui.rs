@@ -2625,3 +2625,269 @@ async fn the_menu_after_a_selection_is_two_icons_with_tips() {
     assert_eq!(app.text(".sidebar .entry .comment"), "Highlight");
     forget_everything();
 }
+
+// ------------------------------------------------- comments on an element
+
+/// A report with a figure, its image laid out large enough to point at.
+const FIGURES: &str = "<!doctype html><html><head><meta charset=utf-8><title>Figures</title></head>\
+<body><h2>Results</h2><p>Text before.</p><figure id=\"fig-plot\">\
+<img alt=\"A plot\" style=\"display:block;width:240px;height:120px;background:#ccc\">\
+<figcaption>Figure 1: the plot</figcaption></figure><p>Text after.</p>\
+<figure id=\"fig-chart\"><svg class=\"chart\" width=\"240\" height=\"120\">\
+<rect width=\"240\" height=\"120\" fill=\"#eef\"/><path d=\"M0 100L240 20\" stroke=\"#33f\"/></svg>\
+<figcaption>Figure 2: a drawing</figcaption></figure></body></html>";
+
+/// The middle of the element `selector` selects in the frame.
+fn middle_of(document: &Document, selector: &str) -> (f64, f64) {
+    let rect = document
+        .query_selector(selector)
+        .unwrap()
+        .unwrap()
+        .get_bounding_client_rect();
+    (
+        (rect.left() + rect.right()) / 2.0,
+        (rect.top() + rect.bottom()) / 2.0,
+    )
+}
+
+/// A mouse event `kind` at `(x, y)` of the frame.
+fn mouse(document: &Document, kind: &str, x: f64, y: f64) {
+    let init = web_sys::MouseEventInit::new();
+    init.set_bubbles(true);
+    init.set_cancelable(true);
+    init.set_client_x(x as i32);
+    init.set_client_y(y as i32);
+    let event = web_sys::MouseEvent::new_with_mouse_event_init_dict(kind, &init).unwrap();
+    document.dispatch_event(&event).unwrap();
+}
+
+fn picking(app: &Mounted<impl Sized>, document: &Document) -> bool {
+    app.find("button[aria-label='Comment on an element']")
+        .get_attribute("aria-pressed")
+        .as_deref()
+        == Some("true")
+        && document
+            .document_element()
+            .unwrap()
+            .has_attribute("data-html-annotator-picking")
+}
+
+#[wasm_bindgen_test]
+async fn an_element_is_picked_and_commented_on() {
+    capture_downloads();
+    let app = mount().await;
+    let (window, document) = app.open("figures.html", FIGURES).await;
+    click(app.find("button[aria-label='Comment on an element']"));
+    until("picking", || picking(&app, &document)).await;
+    // A drag selects no text meanwhile, in any browser: cancelling the press
+    // is not enough in all of them.
+    let user_select = |document: &Document| {
+        document
+            .default_view()
+            .unwrap()
+            .get_computed_style(&document.query_selector("figcaption").unwrap().unwrap())
+            .unwrap()
+            .unwrap()
+            .get_property_value("user-select")
+            .unwrap()
+    };
+    assert_eq!(user_select(&document), "none");
+    // The element under the pointer is outlined, and named beside it.
+    let (x, y) = middle_of(&document, "img");
+    mouse(&document, "pointermove", x, y);
+    let image = document.query_selector("img").unwrap().unwrap();
+    until("the image outlined", || {
+        image.has_attribute("data-html-annotator-pick")
+    })
+    .await;
+    until("its name", || {
+        app.has(".pick-label") && app.text(".pick-label") == "img"
+    })
+    .await;
+    // ↑ climbs to the figure, ↓ comes back down.
+    let body: web_sys::EventTarget = document.body().unwrap().into();
+    key(&body, "ArrowUp");
+    until("the figure", || {
+        app.text(".pick-label") == "figure#fig-plot"
+    })
+    .await;
+    assert!(!image.has_attribute("data-html-annotator-pick"));
+    key(&body, "ArrowDown");
+    until("the image again", || app.text(".pick-label") == "img").await;
+    key(&body, "ArrowUp");
+    until("the figure again", || {
+        app.text(".pick-label") == "figure#fig-plot"
+    })
+    .await;
+    // A click takes it, and the editor opens on it.
+    mouse(&document, "click", x, y);
+    until("the editor", || app.has(".overlay.editor textarea")).await;
+    assert!(
+        app.text(".overlay.editor")
+            .contains("figure #fig-plot: Figure 1: the plot")
+    );
+    assert!(!picking(&app, &document));
+    assert!(!app.has(".pick-label"));
+    assert_ne!(user_select(&document), "none");
+    app.type_comment("Bigger, please.");
+    app.press(".overlay.editor", "Save");
+    until("the entry", || app.count(".sidebar .entry") == 1).await;
+    assert_eq!(app.text(".sidebar .entry .badge.about"), "figure #fig-plot");
+    assert_eq!(app.text(".sidebar .entry blockquote"), "Figure 1: the plot");
+    // A margin round the figure, in the comment's colour.
+    let figure = document.query_selector("figure").unwrap().unwrap();
+    until("its margin", || {
+        figure.has_attribute("data-html-annotator-element")
+    })
+    .await;
+    // A click on it reads the comment.
+    window
+        .get_selection()
+        .unwrap()
+        .unwrap()
+        .remove_all_ranges()
+        .unwrap();
+    release(&document, x, y);
+    until("the popover", || {
+        app.has(".overlay.popover") && app.text(".overlay.popover .comment") == "Bigger, please."
+    })
+    .await;
+    // Written as the Recommendation's CSS selector.
+    app.press(".export", "W3C annotations (.jsonld)");
+    let (_, exported) = last_download().expect("a download");
+    let exported: serde_json::Value = serde_json::from_str(&exported).unwrap();
+    assert_eq!(
+        exported["first"]["items"][0]["target"]["selector"],
+        serde_json::json!([{"type": "CssSelector", "value": "#fig-plot"}])
+    );
+    // Opened again, it is found again.
+    let (_, document) = app.open("figures.html", FIGURES).await;
+    until("found again", || {
+        app.count(".sidebar .entry") == 1
+            && document
+                .query_selector("figure[data-html-annotator-element]")
+                .unwrap()
+                .is_some()
+    })
+    .await;
+    forget_everything();
+}
+
+#[wasm_bindgen_test]
+async fn e_picks_escape_gives_up_and_a_tap_takes_what_is_under_it() {
+    let app = mount().await;
+    let (_, document) = app.open("figures.html", FIGURES).await;
+    let body: web_sys::EventTarget = document.body().unwrap().into();
+    key(&body, "e");
+    until("picking", || picking(&app, &document)).await;
+    key(&body, "Escape");
+    until("not picking", || !picking(&app, &document)).await;
+    // On touch nothing hovers: the tap alone takes the element under it.
+    key(&body, "e");
+    until("picking again", || picking(&app, &document)).await;
+    let (x, y) = middle_of(&document, "img");
+    mouse(&document, "click", x, y);
+    until("the editor", || app.has(".overlay.editor textarea")).await;
+    assert!(app.text(".overlay.editor").contains("image"));
+    app.press(".overlay.editor", "Cancel");
+    forget_everything();
+}
+
+#[wasm_bindgen_test]
+async fn a_note_on_the_whole_document_comes_first() {
+    capture_downloads();
+    let app = mount().await;
+    let (window, document) = app.open("toy.html", DOCUMENT).await;
+    comment_on(&app, &window, &document, "alphabet", "finite", "On a word").await;
+    app.press(".sidebar .note", "Note on the whole document");
+    until("the editor", || app.has(".overlay.editor textarea")).await;
+    assert!(
+        app.text(".overlay.editor")
+            .contains("Note on the whole document")
+    );
+    app.type_comment("Clear overall.");
+    app.press(".overlay.editor", "Save");
+    until("two entries", || app.count(".sidebar .entry") == 2).await;
+    let first = &entries(&app)[0];
+    assert_eq!(
+        first
+            .query_selector(".comment")
+            .unwrap()
+            .unwrap()
+            .text_content()
+            .as_deref(),
+        Some("Clear overall.")
+    );
+    assert_eq!(
+        first
+            .query_selector(".badge.about")
+            .unwrap()
+            .unwrap()
+            .text_content()
+            .as_deref(),
+        Some("whole document")
+    );
+    // First in the Markdown too, before any heading.
+    app.press(".export", "Markdown (.md)");
+    let (_, markdown) = last_download().expect("a download");
+    assert!(markdown.find("Clear overall.").unwrap() < markdown.find("## Setup").unwrap());
+    // And no part of the document selected.
+    app.press(".export", "W3C annotations (.jsonld)");
+    let (_, exported) = last_download().expect("a download");
+    let exported: serde_json::Value = serde_json::from_str(&exported).unwrap();
+    let note = &exported["first"]["items"][0];
+    assert_eq!(note["body"]["value"], "Clear overall.");
+    assert!(note["target"].get("selector").is_none());
+    forget_everything();
+}
+
+#[wasm_bindgen_test]
+async fn an_element_no_longer_there_is_listed_under_unanchored() {
+    let app = mount().await;
+    app.open("figures.html", FIGURES).await;
+    let gone = serde_json::json!({
+        "id": "urn:uuid:gone",
+        "type": "Annotation",
+        "bodyValue": "Lost figure.",
+        "target": {
+            "source": "ni:///sha-256;elsewhere",
+            "selector": {"type": "CssSelector", "value": "#fig-gone"}
+        }
+    });
+    import(&app, "gone.jsonld", &gone.to_string());
+    until("the entry", || app.count(".sidebar .entry.unanchored") == 1).await;
+    assert_eq!(
+        app.text(".sidebar .entry.unanchored blockquote"),
+        "#fig-gone"
+    );
+    forget_everything();
+}
+
+#[wasm_bindgen_test]
+async fn a_drawing_is_picked_whole() {
+    let app = mount().await;
+    let (_, document) = app.open("figures.html", FIGURES).await;
+    document
+        .query_selector("#fig-chart")
+        .unwrap()
+        .unwrap()
+        .scroll_into_view();
+    let body: web_sys::EventTarget = document.body().unwrap().into();
+    key(&body, "e");
+    until("picking", || picking(&app, &document)).await;
+    // Over a shape of the drawing, the drawing is outlined, named by its
+    // class: an SVG element's `className` is no text to read as one.
+    let (x, y) = middle_of(&document, "#fig-chart rect");
+    mouse(&document, "pointermove", x, y);
+    until("the drawing", || {
+        app.has(".pick-label") && app.text(".pick-label") == "svg.chart"
+    })
+    .await;
+    key(&body, "ArrowUp");
+    until("its figure", || {
+        app.text(".pick-label") == "figure#fig-chart"
+    })
+    .await;
+    key(&body, "Escape");
+    forget_everything();
+}

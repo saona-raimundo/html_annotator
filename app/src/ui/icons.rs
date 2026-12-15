@@ -115,6 +115,18 @@ pub fn Highlighter() -> impl IntoView {
     }
 }
 
+/// Pick an element: a pointer over a dashed box, as the browsers' own
+/// *Pick an element* is drawn.
+#[component]
+pub fn Pick() -> impl IntoView {
+    view! {
+        <svg class="icon" viewBox="0 0 20 20" aria-hidden="true">
+            <path d="M14.25 8V4.75a1.5 1.5 0 0 0-1.5-1.5h-8a1.5 1.5 0 0 0-1.5 1.5v8a1.5 1.5 0 0 0 1.5 1.5H8" stroke-dasharray="2 2.25" />
+            <path d="M9.5 9.5l7.75 3-3.25 1.5-1.5 3.25z" />
+        </svg>
+    }
+}
+
 /// Export: an arrow down into a tray.
 #[component]
 pub fn Download() -> impl IntoView {
