@@ -11,7 +11,7 @@ use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
 use super::sidebar::{clip, meta};
-use super::{Editing, Overlay, Ui, colours};
+use super::{Editing, Overlay, Ui, colours, icons};
 
 /// Width given to an overlay when keeping it inside the frame.
 const WIDTH: f64 = 340.0;
@@ -69,11 +69,26 @@ pub fn Overlays() -> impl IntoView {
 fn Menu(span: Span) -> impl IntoView {
     let ui = expect_context::<Ui>();
     view! {
+        // Two icons, as chat and reading apps have them over a selection: a
+        // speech bubble to comment, a highlighter to highlight. Their tips,
+        // and their names for assistive technology, say which.
         <Floating span=Some(span) class="menu">
-            <button class="primary" on:click=move |_| ui.comment(span)>
-                "Comment"
+            <button
+                class="icon-button"
+                aria-label="Comment"
+                title="Comment"
+                on:click=move |_| ui.comment(span)
+            >
+                <icons::Comment />
             </button>
-            <button on:click=move |_| ui.create(span, "")>"Highlight"</button>
+            <button
+                class="icon-button"
+                aria-label="Highlight"
+                title="Highlight"
+                on:click=move |_| ui.create(span, "")
+            >
+                <icons::Highlighter />
+            </button>
         </Floating>
     }
 }

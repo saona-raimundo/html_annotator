@@ -132,7 +132,8 @@ impl<H> Mounted<H> {
         self.find(selector).text_content().unwrap_or_default()
     }
 
-    /// Click the button labelled `label` inside `within`.
+    /// Click the button labelled `label` inside `within`: by its text, or,
+    /// an icon, by its name for assistive technology.
     fn press(&self, within: &str, label: &str) {
         let buttons = self
             .root
@@ -140,7 +141,13 @@ impl<H> Mounted<H> {
             .unwrap();
         let button = (0..buttons.length())
             .filter_map(|i| buttons.get(i))
-            .find(|b| b.text_content().unwrap_or_default().trim() == label)
+            .find(|b| {
+                b.text_content().unwrap_or_default().trim() == label
+                    || b.unchecked_ref::<Element>()
+                        .get_attribute("aria-label")
+                        .as_deref()
+                        == Some(label)
+            })
             .unwrap_or_else(|| panic!("no button {label:?} in {within}"));
         button.unchecked_into::<HtmlElement>().click();
     }
@@ -2580,4 +2587,41 @@ async fn the_welcome_scrolls_where_it_does_not_fit() {
         bottom <= end + 1.0,
         "its end at {bottom}, the box's at {end}"
     );
+}
+
+// ------------------------------------------------------------ the menu
+
+#[wasm_bindgen_test]
+async fn the_menu_after_a_selection_is_two_icons_with_tips() {
+    let app = mount().await;
+    let (window, document) = app.open("toy.html", DOCUMENT).await;
+    select_text(&window, &document, "alphabet", "finite");
+    until("the menu", || app.has(".overlay.menu")).await;
+    // A speech bubble, then a highlighter: icons alone, each named, with a
+    // tip that says which.
+    let buttons = app.root.query_selector_all(".overlay.menu button").unwrap();
+    let found: Vec<(String, String, bool, String)> = (0..buttons.length())
+        .filter_map(|i| buttons.get(i))
+        .map(|button| {
+            let button: Element = button.unchecked_into();
+            (
+                button.get_attribute("aria-label").unwrap_or_default(),
+                button.get_attribute("title").unwrap_or_default(),
+                button.query_selector("svg.icon").unwrap().is_some(),
+                button.text_content().unwrap_or_default().trim().to_string(),
+            )
+        })
+        .collect();
+    let expected = |name: &str| (name.to_string(), name.to_string(), true, String::new());
+    assert_eq!(found, [expected("Comment"), expected("Highlight")]);
+    // The bubble opens the editor; the highlighter makes a plain highlight.
+    app.press(".overlay.menu", "Comment");
+    until("the editor", || app.has(".overlay.editor textarea")).await;
+    app.press(".overlay.editor", "Cancel");
+    select_text(&window, &document, "alphabet", "finite");
+    until("the menu", || app.has(".overlay.menu")).await;
+    app.press(".overlay.menu", "Highlight");
+    until("the highlight", || app.count(".sidebar .entry") == 1).await;
+    assert_eq!(app.text(".sidebar .entry .comment"), "Highlight");
+    forget_everything();
 }

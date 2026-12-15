@@ -17,8 +17,8 @@ server and no account, and once opened works offline too.
   with the figures, styles and fonts beside it, as Quarto leaves them
   without `embed-resources`; *Sample* opens an example. Files and folders
   can also be dropped anywhere on the page.
-- **Select** text and choose *Comment* to write a comment, or *Highlight*
-  for a plain highlight.
+- **Select** text: a small menu offers a speech bubble to write a comment,
+  and a highlighter for a plain highlight.
 - **Click** a highlight to read what was said there, and to edit it, its
   colour included, or delete it. Where annotations overlap, the highlight
   is darker, so that a word annotated inside an annotated paragraph still

@@ -8,6 +8,9 @@ Also, we try to adhere to the [Conventional Commits specification](https://www.c
 
 ## Unreleased
 
+- The menu after a selection is two icons in a pill, a speech bubble to
+  comment and a highlighter to highlight, each with a tip saying which,
+  where it was two worded buttons.
 - Fixed: the welcome could not be scrolled, so on a phone, or zoomed in,
   its end could not be read; it now scrolls on its own where it does not
   fit, with less room around it on narrow screens.

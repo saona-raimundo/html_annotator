@@ -89,6 +89,32 @@ pub fn Redo() -> impl IntoView {
     }
 }
 
+/// Comment: a speech bubble, its tail at the lower left, with three dots
+/// in it, as chat has them.
+#[component]
+pub fn Comment() -> impl IntoView {
+    view! {
+        <svg class="icon" viewBox="0 0 20 20" aria-hidden="true">
+            <path d="M4.75 4.25h10.5a1.75 1.75 0 0 1 1.75 1.75v6.5a1.75 1.75 0 0 1-1.75 1.75H9.5l-3.25 2.75v-2.75H4.75A1.75 1.75 0 0 1 3 12.5V6a1.75 1.75 0 0 1 1.75-1.75z" />
+            // Dots: strokes of no length, rounded.
+            <path d="M7 9.25h.01M10 9.25h.01M13 9.25h.01" stroke-width="2" />
+        </svg>
+    }
+}
+
+/// Highlight: a highlighter, its chisel tip down to the left, over the
+/// line it draws.
+#[component]
+pub fn Highlighter() -> impl IntoView {
+    view! {
+        <svg class="icon" viewBox="0 0 20 20" aria-hidden="true">
+            <path d="M12.94 2.94l3.12 3.12-5.66 5.65-2.55 1-1.55-1.56 1-2.55z" />
+            <path d="M7.29 8.6l3.11 3.11" />
+            <path d="M3.25 16.25h13.5" />
+        </svg>
+    }
+}
+
 /// Export: an arrow down into a tray.
 #[component]
 pub fn Download() -> impl IntoView {

@@ -23,7 +23,7 @@ Every feature below maps onto standard constructs. The one place v1 knowingly be
 | ID | Feature | Behaviour |
 |---|---|---|
 | F1 | Open document | File picker or drag-and-drop of an `.html` file, rendered in a sandboxed iframe. |
-| F2 | Highlight with comment | Selecting text shows a floating "Comment" button. It opens an editor, and saving creates an annotation. Saving with an empty comment creates a plain highlight. |
+| F2 | Highlight with comment | Selecting text shows a floating menu of two icons, with tips: a speech bubble, *Comment*, opens an editor, and saving creates an annotation; a highlighter, *Highlight*, makes a plain highlight at once. Saving an empty comment also creates a plain highlight. |
 | F3 | Popup | Clicking a highlight opens a popover with its comment, plus edit and delete. Where highlights overlap, the popover lists every annotation at that point. |
 | F4 | Sidebar | Lists all annotations in document order, showing nearest heading, quoted excerpt and comment. Clicking an entry scrolls to it and flashes the highlight. Annotations that cannot be anchored appear in a separate "Unanchored" group rather than being dropped. |
 | F5 | W3C export | Downloads an `AnnotationCollection` as JSON-LD (`.jsonld`). |

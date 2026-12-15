@@ -9,8 +9,9 @@ page.
   annotation files, several at once; *Folder…* a document with its figures
   and styles beside it; *Sample* the bundled example. Or drop any of them,
   a folder too, anywhere on the page (F1).
-- **Select** text: a menu offers *Comment*, which opens an editor, and
-  *Highlight*. An empty comment saves a plain highlight (F2).
+- **Select** text: a small menu offers two icons, a speech bubble to
+  comment, which opens an editor, and a highlighter for a plain highlight;
+  their tips say which. An empty comment saves a plain highlight too (F2).
 - **Click** a highlight: a popover lists every annotation at that point, each
   with *Edit*, which changes its comment and its colour, and *Delete*.
   Delete asks once more before it deletes (F3). Where annotations overlap,
@@ -249,9 +250,13 @@ the app's floor rather than the core's.
   annotations exactly as they will be exported; the sidebar, the popover
   and the highlights are derived from them through the core's `place`, so
   nothing on screen can disagree with the file.
-- **The menu offers *Highlight* beside *Comment*.** The specification asks
-  for a *Comment* button whose empty comment saves a highlight; the second
-  button saves that step.
+- **The menu offers *Highlight* beside *Comment*, as two icons.** The
+  specification asks for a *Comment* button whose empty comment saves a
+  highlight; the second button saves that step. They are a speech bubble
+  with three dots and a highlighter over its line, in a pill under the
+  selection, as chat and reading apps show them: small enough to leave
+  the text around readable. A tip says what each does, and the same word
+  names it for assistive technology.
 - **Delete asks once more, and can be undone.** The second press is the
   confirmation, and *Undo* brings back a deletion regretted later.
 - **A click elsewhere closes the menu and the popover, not the editor**,
