@@ -6,7 +6,10 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Also, we try to adhere to the [Conventional Commits specification](https://www.conventionalcommits.org/en/v1.0.0/).
 
-## Unreleased
+## [0.1.0] - 2026-12-15
+
+The first version: everything in the specification, its stretch goals, and
+what the first review asked for, as they were built.
 
 - The core crate (phase 1). Pure Rust, `#![forbid(unsafe_code)]`, five
   dependencies, tested natively:
