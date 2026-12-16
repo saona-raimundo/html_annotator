@@ -94,7 +94,7 @@ features = [
 wasm-bindgen-test = "0.3"
 serde = { version = "1", features = ["derive"] }
 # What only the tests do to a page: read computed styles, hand the app files,
-# fake events. DOMParser, which the tests use for a document without the cost
+# fake events, ask whether the device hovers. DOMParser, which the tests use for a document without the cost
 # of a frame, the app itself needs, for a folder's documents.
 web-sys = { version = "0.3", features = [
     "CssStyleDeclaration",
@@ -102,6 +102,7 @@ web-sys = { version = "0.3", features = [
     "EventInit",
     "FilePropertyBag",
     "KeyboardEventInit",
+    "MediaQueryList",
     "MouseEventInit",
     "PointerEventInit",
 ] }

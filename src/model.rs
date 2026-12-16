@@ -30,6 +30,10 @@ pub const COMMENTING: &str = "commenting";
 /// `motivation` of a plain highlight, which has no body.
 pub const HIGHLIGHTING: &str = "highlighting";
 
+/// `motivation` of a reply to another annotation (§3.3.5), and `purpose`
+/// of its text.
+pub const REPLYING: &str = "replying";
+
 /// Declares a unit type that (de)serialises as exactly one `type` string.
 ///
 /// The typed variants of [`Body`], [`Target`], [`Selector`] and [`State`] are
@@ -190,6 +194,44 @@ impl Annotation {
         annotation
     }
 
+    /// A reply by `creator` to the annotation `to`, made at `created`:
+    /// `None` when `text` is empty once trimmed, since a reply that says
+    /// nothing is no reply.
+    ///
+    /// The motivation is `replying` (§3.3.5), and the target the annotation
+    /// answered, by its IRI alone, as in the Vocabulary's example of
+    /// `replying` (§2.3.12). Its text is a `TextualBody` whose purpose is
+    /// `replying` too, with its creator and creation time, as a comment's
+    /// is. It has no colour: it is shown in its thread's.
+    pub fn reply(
+        id: String,
+        created: String,
+        creator: Option<Agent>,
+        to: &str,
+        text: &str,
+    ) -> Option<Self> {
+        if text.trim().is_empty() {
+            return None;
+        }
+        let mut reply = Annotation {
+            context: Some(Value::String(CONTEXT.to_string())),
+            id,
+            kind: OneOrMany::One("Annotation".to_string()),
+            motivation: Some(OneOrMany::One(REPLYING.to_string())),
+            created: Some(created.clone()),
+            modified: None,
+            creator: creator.map(|agent| OneOrMany::One(AgentRef::Agent(agent))),
+            generator: Some(OneOrMany::One(AgentRef::Agent(Agent::software(GENERATOR)))),
+            stylesheet: None,
+            body_value: None,
+            body: None,
+            target: OneOrMany::One(Target::Other(Value::String(to.to_string()))),
+            extra: Map::new(),
+        };
+        reply.write_comment(text, created);
+        Some(reply)
+    }
+
     /// Replace the comment, recording the change at `now`.
     ///
     /// An empty comment turns a commented annotation into a highlight, and a
@@ -247,6 +289,12 @@ impl Annotation {
             }
             (None, true) => {}
             (None, false) => {
+                // A reply's text is there to reply, as the annotation is.
+                let purpose = if self.motivated_by(REPLYING) {
+                    REPLYING
+                } else {
+                    COMMENTING
+                };
                 // The body names the annotation's creator by IRI, as in the
                 // specification's example, rather than repeating the whole
                 // description.
@@ -265,6 +313,7 @@ impl Annotation {
                 bodies.push(Body::Textual(TextualBody {
                     creator,
                     created: Some(now),
+                    purpose: Some(OneOrMany::One(purpose.to_string())),
                     ..TextualBody::plain(comment)
                 }));
             }
@@ -282,6 +331,19 @@ impl Annotation {
     /// Whether `Annotation` is among its types.
     pub fn is_annotation(&self) -> bool {
         self.kind.iter().any(|t| t == "Annotation")
+    }
+
+    /// Whether `motivation` is among its motivations.
+    pub fn motivated_by(&self, motivation: &str) -> bool {
+        self.motivation.iter().flatten().any(|m| m == motivation)
+    }
+
+    /// The IRI of the annotation it replies to, when it is a reply.
+    pub fn replies_to(&self) -> Option<&str> {
+        match self.about() {
+            About::Reply(iri) => Some(iri),
+            _ => None,
+        }
     }
 
     /// The comment: the first textual body meant as one, or `bodyValue`.
@@ -340,12 +402,14 @@ impl Annotation {
                     .map_or(About::Other, |region| About::Region(&css.value, region)),
             };
         }
-        let whole = |target: &Target| match target {
-            Target::Specific(resource) => resource.selectors().next().is_none(),
-            Target::Other(Value::String(_)) => true,
-            Target::Other(_) => false,
-        };
-        if self.target.iter().any(whole) {
+        // A reply names what it answers by its IRI alone (§3.3.5): a
+        // statement, which this tool takes to be another annotation.
+        if self.motivated_by(REPLYING) {
+            if let Some(iri) = self.target.iter().find_map(Target::whole) {
+                return About::Reply(iri);
+            }
+        }
+        if self.target.iter().any(|target| target.whole().is_some()) {
             About::Document
         } else {
             About::Other
@@ -367,6 +431,10 @@ pub enum About<'a> {
     /// The whole document: a target that selects no part of it, or names it
     /// by its IRI alone (§3.2.1).
     Document,
+    /// A reply to another annotation, by that annotation's IRI: the
+    /// motivation `replying`, and a target that names a whole resource
+    /// (§3.3.5).
+    Reply(&'a str),
     /// Something this tool does not show: a part selected by XPath, by a
     /// range, by a fragment of the document's IRI, a part of an element
     /// other than a region…
@@ -391,13 +459,13 @@ pub enum Body {
 }
 
 impl Body {
-    /// A textual body with no purpose, or with `commenting` among its
-    /// purposes. A `tagging` body is a tag, not a comment.
+    /// A textual body with no purpose, or with `commenting` or `replying`
+    /// among its purposes. A `tagging` body is a tag, not a comment.
     fn is_comment(&self) -> bool {
         match self {
             Body::Textual(body) => match &body.purpose {
                 None => true,
-                Some(purposes) => purposes.iter().any(|p| p == COMMENTING),
+                Some(purposes) => purposes.iter().any(|p| p == COMMENTING || p == REPLYING),
             },
             Body::Other(_) => false,
         }
@@ -453,6 +521,25 @@ pub enum Target {
     /// A whole resource by IRI, an external resource, a `Composite`… kept as
     /// it arrived.
     Other(Value),
+}
+
+impl Target {
+    /// The IRI of the resource it names whole, no part of it: an IRI on its
+    /// own (§3.2.6), or a specific resource that selects nothing of its
+    /// source. An external resource described by an object is not taken
+    /// for one: its `id` may be a fragment, an image's region say.
+    pub fn whole(&self) -> Option<&str> {
+        match self {
+            Target::Specific(resource) if resource.selectors().next().is_none() => {
+                // Its source by IRI; one this tool cannot name is still the
+                // whole of something.
+                Some(resource.source_iri().unwrap_or_default())
+            }
+            Target::Specific(_) => None,
+            Target::Other(Value::String(iri)) => Some(iri),
+            Target::Other(_) => None,
+        }
+    }
 }
 
 /// A part of a source document, picked out by selectors.
@@ -1099,6 +1186,118 @@ mod tests {
             }))],
         ));
         assert_eq!(xpath.about(), About::Other);
+    }
+
+    // ------------------------------------------------------------- replies
+
+    fn answer(text: &str) -> Option<Annotation> {
+        Annotation::reply(
+            "urn:uuid:2f8d6a4c-1e3b-4a7d-8c9e-0b5f7d3a2e61".to_string(),
+            "2026-12-16T09:30:00Z".to_string(),
+            Some(Agent::person(ME.to_string(), "Rai".to_string())),
+            "urn:uuid:6f1c2e8a-3b0d-4c55-9e2a-1d7f0b9c4a21",
+            text,
+        )
+    }
+
+    #[test]
+    fn a_reply_answers_another_annotation_by_its_iri() {
+        // As the Vocabulary's example of `replying` has it (§2.3.12): the
+        // annotation answered as the target, by its IRI alone.
+        let reply = answer("  It is tight: see Lemma 2. ").unwrap();
+        let written = serde_json::to_string(&reply).unwrap();
+        assert_eq!(
+            written,
+            concat!(
+                r#"{"@context":"http://www.w3.org/ns/anno.jsonld","#,
+                r#""id":"urn:uuid:2f8d6a4c-1e3b-4a7d-8c9e-0b5f7d3a2e61","type":"Annotation","#,
+                r#""motivation":"replying","created":"2026-12-16T09:30:00Z","#,
+                r#""creator":{"id":"urn:uuid:0b6f3c1e-7a42-4f0e-9d4b-5c2e8a1f9e37","type":"Person","name":"Rai"},"#,
+                r#""generator":{"type":"Software","name":"HTML annotator"},"#,
+                r#""body":{"type":"TextualBody","value":"It is tight: see Lemma 2.","#,
+                r#""format":"text/plain","purpose":"replying","#,
+                r#""creator":"urn:uuid:0b6f3c1e-7a42-4f0e-9d4b-5c2e8a1f9e37","#,
+                r#""created":"2026-12-16T09:30:00Z"},"#,
+                r#""target":"urn:uuid:6f1c2e8a-3b0d-4c55-9e2a-1d7f0b9c4a21"}"#,
+            )
+        );
+        let read: Annotation = serde_json::from_str(&written).unwrap();
+        assert_eq!(read, reply);
+        assert_eq!(
+            read.about(),
+            About::Reply("urn:uuid:6f1c2e8a-3b0d-4c55-9e2a-1d7f0b9c4a21")
+        );
+        assert_eq!(
+            read.replies_to(),
+            Some("urn:uuid:6f1c2e8a-3b0d-4c55-9e2a-1d7f0b9c4a21")
+        );
+        assert_eq!(read.comment(), Some("It is tight: see Lemma 2."));
+        assert_eq!(read.colour(), crate::Colour::default());
+        // A comment is no reply.
+        assert_eq!(mine("A comment.").replies_to(), None);
+    }
+
+    #[test]
+    fn a_reply_that_says_nothing_is_not_made() {
+        assert_eq!(answer(""), None);
+        assert_eq!(answer(" \n\t "), None);
+    }
+
+    #[test]
+    fn a_reply_stays_a_reply_when_edited() {
+        let mut reply = answer("First thoughts.").unwrap();
+        reply.set_comment("Second thoughts.", "2026-12-16T10:00:00Z".to_string());
+        assert_eq!(reply.comment(), Some("Second thoughts."));
+        assert!(reply.motivated_by(REPLYING));
+        assert_eq!(reply.modified.as_deref(), Some("2026-12-16T10:00:00Z"));
+        // Emptied, then written again, its text is still there to reply.
+        reply.set_comment("", "2026-12-16T10:01:00Z".to_string());
+        assert_eq!(reply.body, None);
+        assert!(reply.motivated_by(REPLYING));
+        reply.set_comment("Third thoughts.", "2026-12-16T10:02:00Z".to_string());
+        let json = serde_json::to_value(&reply).unwrap();
+        assert_eq!(json["body"]["purpose"], "replying");
+        assert_eq!(json["motivation"], "replying");
+        assert!(reply.replies_to().is_some());
+    }
+
+    #[test]
+    fn what_replies_is_the_motivation_with_a_whole_resource() {
+        let source = || "urn:uuid:answered".to_string();
+        let replying = |target: Target| Annotation {
+            motivation: Some(OneOrMany::One(REPLYING.to_string())),
+            target: OneOrMany::One(target),
+            ..mine("Text.")
+        };
+        // By a specific resource that selects nothing of the annotation.
+        assert_eq!(
+            replying(Target::Specific(SpecificResource::whole(source(), None))).about(),
+            About::Reply("urn:uuid:answered")
+        );
+        // Replying to a passage of the document is about the passage.
+        assert_eq!(replying(Target::Specific(target())).about(), About::Text);
+        // An external resource described by an object is not one.
+        assert_eq!(
+            replying(Target::Other(
+                json!({"id": "urn:uuid:answered", "type": "Text"})
+            ))
+            .about(),
+            About::Other
+        );
+        // Among other motivations, `replying` still makes a reply.
+        let mut both = replying(Target::Other(Value::String(source())));
+        both.motivation = Some(OneOrMany::Many(vec![
+            "questioning".to_string(),
+            REPLYING.to_string(),
+        ]));
+        assert_eq!(both.replies_to(), Some("urn:uuid:answered"));
+        // An IRI alone without it is the whole document, as before.
+        let commenting = Annotation {
+            target: OneOrMany::One(Target::Other(Value::String(source()))),
+            ..mine("Text.")
+        };
+        assert_eq!(commenting.about(), About::Document);
+        assert_eq!(commenting.replies_to(), None);
     }
 
     #[test]

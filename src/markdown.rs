@@ -14,13 +14,18 @@
 //! > the value converges at rate $O(1/n)$
 //!
 //! Is this bound tight? The example in §3 suggests otherwise. — Rai, 2026-10-11
+//!
+//! - It is: the example in §3 has a constant factor. — Ana, 2026-10-12
 //! ```
+//!
+//! The replies to an annotation are a list under it, in the order they were
+//! made.
 //!
 //! The TeX is read from the loaded document, through the [`Outline`]: an
 //! annotation that cannot be anchored has no formulas to look up, and its
 //! quote falls back to `exact`.
 
-use crate::model::About;
+use crate::model::{About, Annotation};
 use crate::outline::{Math, Outline, Piece};
 use crate::place::Placed;
 use crate::projection::Projection;
@@ -48,6 +53,11 @@ pub fn render(
     let count = match placed.len() {
         1 => "1 annotation".to_string(),
         n => format!("{n} annotations"),
+    };
+    let count = match placed.iter().map(|p| p.replies.len()).sum::<usize>() {
+        0 => count,
+        1 => format!("{count} and 1 reply"),
+        n => format!("{count} and {n} replies"),
     };
     out.push_str(&format!("{count} · exported {exported}\n"));
 
@@ -93,6 +103,12 @@ pub fn render(
             let quote = match p.annotation.about() {
                 About::Element(css) => code(css),
                 About::Region(css, region) => format!("{}, {}", code(css), region.describe()),
+                // A reply that is not in a thread quotes nothing: it says
+                // what it is instead.
+                About::Reply(_) => {
+                    out.push_str("\n*A reply to an annotation that is not here*\n");
+                    String::new()
+                }
                 _ => quoted(&escape_inline(&exact)),
             };
             out.push_str(&item(&quote, p));
@@ -101,16 +117,35 @@ pub fn render(
     out
 }
 
-/// One annotation: its quote, then its comment and attribution.
-///
-/// A comment's lines become paragraphs, and the attribution closes the last
-/// one. A plain highlight has the attribution alone.
+/// One annotation: its quote, then its comment and attribution, then the
+/// replies to it, a list.
 fn item(quote: &str, placed: &Placed) -> String {
-    let annotation = placed.annotation;
     let mut out = String::new();
     if !quote.is_empty() {
         out.push_str(&format!("\n> {quote}\n"));
     }
+    for paragraph in paragraphs(placed.annotation) {
+        out.push_str(&format!("\n{paragraph}\n"));
+    }
+    if !placed.replies.is_empty() {
+        out.push('\n');
+    }
+    for reply in &placed.replies {
+        // A reply's later paragraphs are indented to stay in its item.
+        for (i, paragraph) in paragraphs(reply).into_iter().enumerate() {
+            match i {
+                0 => out.push_str(&format!("- {paragraph}\n")),
+                _ => out.push_str(&format!("\n  {paragraph}\n")),
+            }
+        }
+    }
+    out
+}
+
+/// What an annotation says, as paragraphs: a comment's lines, the
+/// attribution closing the last. A plain highlight has the attribution
+/// alone.
+fn paragraphs(annotation: &Annotation) -> Vec<String> {
     let attribution = [
         annotation.creator_name().map(escape_inline),
         annotation.last_change().and_then(date),
@@ -134,10 +169,7 @@ fn item(quote: &str, placed: &Placed) -> String {
             None => paragraphs.push(format!("— {attribution}")),
         }
     }
-    for paragraph in paragraphs {
-        out.push_str(&format!("\n{paragraph}\n"));
-    }
-    out
+    paragraphs
 }
 
 /// Pieces of text as one line of Markdown: prose escaped, TeX between
@@ -343,6 +375,104 @@ mod tests {
         );
     }
 
+    fn reply(id: &str, to: &str, text: &str, name: &str, created: &str) -> Annotation {
+        Annotation::reply(
+            id.to_string(),
+            created.to_string(),
+            Some(Agent::person(format!("urn:uuid:{name}"), name.to_string())),
+            to,
+            text,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn replies_are_a_list_under_their_annotation() {
+        let out = rendered(&[
+            reply(
+                "urn:second",
+                "urn:the value converges at rate O(1/n)",
+                "Thanks.",
+                "Rai",
+                "2026-10-13T09:00:00Z",
+            ),
+            annotation(
+                "the value converges at rate O(1/n)",
+                "Is this bound tight?",
+                Some("Rai"),
+            ),
+            reply(
+                "urn:first",
+                "urn:the value converges at rate O(1/n)",
+                "It is.\n- Lemma 2 shows it.",
+                "Ana",
+                "2026-10-12T09:00:00Z",
+            ),
+            annotation("Plain words", "", None),
+            reply(
+                "urn:on-a-highlight",
+                "urn:Plain words",
+                "Why this?",
+                "Ana",
+                "2026-10-12T10:00:00Z",
+            ),
+            reply(
+                "urn:lost",
+                "urn:deleted",
+                "Agreed.",
+                "Ana",
+                "2026-10-12T11:00:00Z",
+            ),
+        ]);
+        assert_eq!(
+            out,
+            "# Annotations — Document title\n\
+             3 annotations and 3 replies · exported 2026-10-11\n\
+             \n\
+             ## 3. Convergence\n\
+             \n\
+             > the value converges at rate $O(1/n)$\n\
+             \n\
+             Is this bound tight? — Rai, 2026-10-11\n\
+             \n\
+             - It is.\n\
+             \n  \\- Lemma 2 shows it. — Ana, 2026-10-12\n\
+             - Thanks. — Rai, 2026-10-13\n\
+             \n\
+             ## Notes\n\
+             \n\
+             > Plain words\n\
+             \n\
+             — 2026-10-11\n\
+             \n\
+             - Why this? — Ana, 2026-10-12\n\
+             \n\
+             ## Unanchored\n\
+             \n\
+             *A reply to an annotation that is not here*\n\
+             \n\
+             Agreed. — Ana, 2026-10-12\n"
+        );
+    }
+
+    #[test]
+    fn one_reply_is_counted_as_one() {
+        let out = rendered(&[
+            annotation("Plain words", "", None),
+            reply(
+                "urn:r",
+                "urn:Plain words",
+                "Why?",
+                "Ana",
+                "2026-10-12T10:00:00Z",
+            ),
+        ]);
+        assert!(
+            out.contains("\n1 annotation and 1 reply · exported"),
+            "{out}"
+        );
+    }
+
     #[test]
     fn unanchored_annotations_close_the_export_with_their_exact() {
         let out = rendered(&[
@@ -467,6 +597,7 @@ mod tests {
             anchoring: Anchoring::Anchored { spans, method },
             heading: None,
             on_this_document: true,
+            replies: Vec::new(),
         };
         let mut placed = vec![
             at(&note, vec![Span::new(0, 0)], Method::Document),
@@ -484,6 +615,7 @@ mod tests {
                 anchoring: Anchoring::Unanchored(Unanchored::NotFound),
                 heading: None,
                 on_this_document: true,
+                replies: Vec::new(),
             });
         }
         let out = render(&placed, &projection, &outline, "Title", "2026-10-11");

@@ -292,6 +292,20 @@ the app's floor rather than the core's.
   every such entry with what the element is, `figure #fig-plot`.
 - **A note on the whole document is under the count, at the top of the
   sidebar**, the place it is listed in, first.
+- **A thread's replies are under its annotation**, in the popover and in
+  the sidebar alike, indented by a rule in the thread's colour. Each has
+  its Edit and Delete at the end of its byline, rather than a row of its
+  own; the annotation's Reply is with its Edit and Delete, after the
+  replies. In the sidebar an entry shows its own buttons on hover and a
+  reply its own, and the keyboard, in the entry, all of them: what is
+  hidden cannot take the focus.
+- **A reply is written in the comment editor**, which quotes what it
+  answers, the comment or else what the highlight is on, and has no
+  colour (a reply is in its thread's) and no Save while it says nothing.
+  Saving closes it, as saving a comment does.
+- **Deleting a comment deletes its thread**, in one step to undo. The
+  Delete button, once pressed, says what will go, *Delete with its 2
+  replies*, rather than *Confirm delete*.
 - **A region is drawn while picking**, by a drag on an image, a drawing, a
   canvas or a video: a click takes the whole element, and a press that
   moves more than four pixels draws instead, so that a tap's wobble is

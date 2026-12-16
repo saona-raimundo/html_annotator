@@ -33,8 +33,9 @@ Every feature below maps onto standard constructs. The one place v1 knowingly be
 | F9 | Colours | An annotation is yellow, aqua, blue or pink, a square tetrad on the OKLCH colour wheel, or any other hue. Each reader chooses their colour under who they are, between their name and their identifier, and their annotations are made in it; an annotation's colour is changed in its editor. Only the hue is chosen: how dark a colour shows says how many annotations overlap. Carried as the REC's styles (§4.4). |
 | F10 | Keyboard and touch | Everything can be done from the keyboard: the sidebar's entries are a list moved through with the arrows, `j` and `k` move to the next and previous annotation from anywhere, and with text selected `c` comments and `h` highlights. On touch, a selection made with a finger is offered the menu once it rests, nothing needs hover, and controls are large enough for a finger. |
 | F11 | Comments on an element or the document | An element, a figure, a table, a section, is picked as the browsers' developer tools pick one: from the bar or with `e`, the element under the pointer is outlined and named, ↑ and ↓ climb to its parent and back, and a click or a tap takes it. A comment on it shows as a margin round it in the comment's colour, and stands where its text begins. A note on the whole document, from the top of the sidebar, comes first. On an image, a drawing, a canvas or a video, a drag draws a region of it instead, which gets a box in the comment's colour. Carried as a `CssSelector` (§4.2.2), refined (§4.2.9) by a media fragment (§4.2.1) for a region, and a target with no selector (§3.1). |
+| F12 | Replies | A comment, or a highlight, is replied to from its popover or its entry in the sidebar; its replies are listed under it in both, in the order they were made, each edited and deleted as a comment is. Threads are flat: a reply to a reply joins the thread its chain began from. Deleting a comment deletes its replies with it, in one step to undo, and its button says how many once pressed. A reply whose annotation is not here is listed under *Unanchored*. Carried as an annotation of its own, `replying` (§3.3.5) to the other by its IRI (see Replies below). |
 
-Not in v1: threaded replies, real-time collaboration, PDF or image targets, annotation tags, and any server sync. Math rendered by MathJax or KaTeX was to be left out too, with math supported only as native MathML; the stretch goals of phase 6 brought both in, and 0.1.0 has them (see Math below).
+Not in v1: real-time collaboration, PDF or image targets, annotation tags, and any server sync. Threaded replies were left out too, and came after 0.1.0 (F12). Math rendered by MathJax or KaTeX was to be left out as well, with math supported only as native MathML; the stretch goals of phase 6 brought both in, and 0.1.0 has them (see Math below).
 
 ## Data model
 
@@ -130,6 +131,37 @@ A region of an image, a drawing, a canvas or a video is its selector refined (§
 
 In percent, a region holds wherever and however large the image is shown; in whole numbers, since the fragment's grammar has no others, a region drawn is widened to the whole percents around it. A region in pixels, the fragment's default unit, is not read, since it needs the image's own size; nor is any other refinement of an element, and such an annotation is unanchored rather than shown on the whole element. A region is drawn while picking, by a drag on the image, and shows as a box over it in the comment's colour; it stands where the image does, and the Markdown export quotes it by the image's selector and where it lies, `` `#fig-convergence > … > img:nth-of-type(1)`, 59–74% across, 49–66% down `` for the one above.
 
+### Replies
+
+A reply is an annotation of its own whose motivation is `replying` (§3.3.5) and whose target is the annotation it answers, by its IRI alone, as in the Vocabulary's example of `replying` (§2.3.12):
+
+```json
+{
+  "@context": "http://www.w3.org/ns/anno.jsonld",
+  "id": "urn:uuid:2f8d6a4c-1e3b-4a7d-8c9e-0b5f7d3a2e61",
+  "type": "Annotation",
+  "motivation": "replying",
+  "created": "2026-12-16T09:30:00Z",
+  "creator": { "id": "urn:uuid:3e1f2d4c-5b6a-4789-8a0b-1c2d3e4f5a6b", "type": "Person", "name": "Ana" },
+  "generator": { "type": "Software", "name": "HTML annotator" },
+  "body": {
+    "type": "TextualBody",
+    "value": "It is: the example in §3 has a constant factor.",
+    "format": "text/plain",
+    "purpose": "replying",
+    "creator": "urn:uuid:3e1f2d4c-5b6a-4789-8a0b-1c2d3e4f5a6b",
+    "created": "2026-12-16T09:30:00Z"
+  },
+  "target": "urn:uuid:6f1c2e8a-3b0d-4c55-9e2a-1d7f0b9c4a21"
+}
+```
+
+Its text is a `TextualBody` whose purpose is `replying` too, a purpose being a motivation (Vocabulary §2.2.9). It has no stylesheet: a reply shows in its thread's colour. A reply that says nothing is not made, and one is not emptied.
+
+Replies travel in the same files as the annotations they answer, merged by id like any other, so that a collaborator's replies join the threads they belong to. Threads are flat: a reply to a reply joins the thread of the annotation its chain of replies began from, and every reply of a thread is listed under that annotation, in the order they were made, by `created` read as an instant. A reply made here answers the annotation that begins its thread; a highlight can be replied to as a comment can, since the other way to say something about another reader's highlight, editing it, would put the words under their name. A reply is not anchored itself: it is where its thread is, under *Unanchored* with it when its text is gone. A reply whose chain does not reach an annotation that is here, since one it answers was deleted or never shared, or the chain loops, is listed under *Unanchored* on its own, as a reply to an annotation that is not here, and cannot be replied to.
+
+Deleting an annotation deletes every reply whose chain leads to it, in one step to undo, and its Delete button says how many go once pressed. The W3C export and *Save with annotations* write each annotation followed by the replies in its thread; the Markdown export lists them under it.
+
 ### Text projection
 
 Offsets in a `TextPositionSelector` are counted over a fixed text projection of the document: the `data` of all Text nodes under `<body>`, in document order, excluding `<script>`, `<style>`, `<noscript>` and `<template>`, and excluding every child of a MathML `<semantics>` element except the first (see Math below). Whitespace is kept exactly as in the DOM. The REC’s normalization rule names only removing tags and decoding entities (an earlier draft also asked for whitespace normalization; the Recommendation does not), and raw whitespace matches what DOM-based tools such as Apache Annotator record.
@@ -180,14 +212,19 @@ The Markdown export follows `pdf_annotation_extractor`'s output, reusing its `St
 
 ```markdown
 # Annotations — Document title
-12 annotations · exported 2026-10-11
+12 annotations and 3 replies · exported 2026-10-11
 
 ## 3. Convergence
 
 > the value converges at rate $O(1/n)$
 
 Is this bound tight? The example in §3 suggests otherwise. — Rai, 2026-10-11
+
+- It is: the example in §3 has a constant factor. — Ana, 2026-10-12
+- Thanks. — Rai, 2026-10-12
 ```
+
+The replies to an annotation are a list under it, in the order they were made; a reply's later paragraphs are indented to stay in its item.
 
 ## Architecture
 

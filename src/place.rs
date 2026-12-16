@@ -5,11 +5,18 @@
 //! heading it falls under; then those that could not be anchored, in the
 //! order they were made. They are listed apart rather than dropped: an
 //! annotation that no longer finds its text still says something.
+//!
+//! A reply is not anchored: it is listed with the annotation whose thread
+//! it is in (`thread.rs`), and one in no thread is listed apart.
+
+use std::collections::HashMap;
 
 use crate::anchor::{Anchoring, Method, Unanchored, anchor};
 use crate::model::Annotation;
 use crate::outline::Outline;
 use crate::projection::{Projection, Span};
+use crate::thread::{Thread, threads};
+use crate::time::instant;
 
 /// What identifies the loaded document.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -39,6 +46,8 @@ pub struct Placed<'a> {
     /// found again by its quote, which the specification says to warn about
     /// but still anchor.
     pub on_this_document: bool,
+    /// The replies in its thread, in the order they were made.
+    pub replies: Vec<&'a Annotation>,
 }
 
 impl Placed<'_> {
@@ -68,14 +77,16 @@ pub fn anchor_annotation(
         match anchor(projection, target, identity.modified.as_deref()) {
             anchored @ Anchoring::Anchored { .. } => return anchored,
             Anchoring::Unanchored(Unanchored::NotFound) => reason = Unanchored::NotFound,
-            Anchoring::Unanchored(Unanchored::NoSelector) => {}
+            // A target is never a reply's: only threads say that.
+            Anchoring::Unanchored(Unanchored::NoSelector | Unanchored::Orphan) => {}
         }
     }
     Anchoring::Unanchored(reason)
 }
 
 /// Anchor every annotation and put them in reading order: the anchored ones
-/// by where they start, then the rest in the order given.
+/// by where they start, then the rest in the order given; each reply in the
+/// thread it is in.
 pub fn place<'a>(
     annotations: &'a [Annotation],
     projection: &Projection,
@@ -98,10 +109,32 @@ pub fn place_with<'a>(
     identity: &Identity,
     mut anchor: impl FnMut(&Annotation) -> Anchoring,
 ) -> Vec<Placed<'a>> {
+    let threads = threads(annotations);
+    let mut replies: HashMap<usize, Vec<&'a Annotation>> = HashMap::new();
+    for (annotation, thread) in annotations.iter().zip(&threads) {
+        if let Thread::In(head) = thread {
+            replies.entry(*head).or_default().push(annotation);
+        }
+    }
     let mut placed: Vec<Placed<'a>> = annotations
         .iter()
-        .map(|annotation| {
-            let anchoring = anchor(annotation);
+        .zip(&threads)
+        .enumerate()
+        .filter_map(|(i, (annotation, thread))| {
+            let anchoring = match thread {
+                Thread::In(_) => return None,
+                Thread::Orphan => Anchoring::Unanchored(Unanchored::Orphan),
+                Thread::Head => anchor(annotation),
+            };
+            // In the order they were made, as instants: the same time can be
+            // written in more than one way. Stable, so that those made in
+            // the same second keep the order given, and those without a time
+            // come last in it.
+            let mut replies = replies.remove(&i).unwrap_or_default();
+            replies.sort_by_key(|reply| {
+                let made = reply.created.as_deref().and_then(instant);
+                (made.is_none(), made)
+            });
             // A note on the whole document is under no heading: it comes
             // before all of them.
             let heading = match anchoring {
@@ -115,14 +148,15 @@ pub fn place_with<'a>(
                     .and_then(|span| outline.heading_before(span.start))
                     .map(|heading| heading.span),
             };
-            Placed {
+            Some(Placed {
                 annotation,
                 heading,
                 on_this_document: annotation
                     .specific_targets()
                     .any(|target| identity.names(target.source_iri())),
                 anchoring,
-            }
+                replies,
+            })
         })
         .collect();
     // Stable: equal starts keep the order they were made in, and every
@@ -270,6 +304,52 @@ mod tests {
             anchor_annotation(&two, &projection, &identity()),
             Anchoring::Unanchored(Unanchored::NotFound)
         );
+    }
+
+    fn reply(id: &str, to: &str, created: Option<&str>) -> Annotation {
+        let mut reply =
+            Annotation::reply(id.to_string(), String::new(), None, to, "A reply.").unwrap();
+        reply.created = created.map(str::to_string);
+        reply
+    }
+
+    #[test]
+    fn replies_are_listed_in_their_thread_in_the_order_made_and_never_anchored() {
+        let projection = Projection::new("alpha beta");
+        let annotations = [
+            reply("urn:undated", "urn:beta", None),
+            reply("urn:later", "urn:beta", Some("2026-12-16T10:00:00Z")),
+            annotation("urn:beta", HERE, "beta"),
+            // Half past nine UTC, written in another zone: before ten.
+            reply("urn:earlier", "urn:beta", Some("2026-12-16T11:30:00+02:00")),
+            reply(
+                "urn:to-a-reply",
+                "urn:earlier",
+                Some("2026-12-16T09:00:00Z"),
+            ),
+            annotation("urn:alpha", HERE, "alpha"),
+            reply("urn:orphan", "urn:deleted", Some("2026-12-16T08:00:00Z")),
+        ];
+        let mut anchored = Vec::new();
+        let placed = place_with(&annotations, &Outline::default(), &identity(), |a| {
+            anchored.push(a.id.clone());
+            anchor_annotation(a, &projection, &identity())
+        });
+        assert_eq!(anchored, ["urn:beta", "urn:alpha"]);
+        assert_eq!(ids(&placed), ["urn:alpha", "urn:beta", "urn:orphan"]);
+        let replies = |p: &Placed| -> Vec<String> {
+            p.replies.iter().map(|reply| reply.id.clone()).collect()
+        };
+        assert!(replies(&placed[0]).is_empty());
+        assert_eq!(
+            replies(&placed[1]),
+            ["urn:to-a-reply", "urn:earlier", "urn:later", "urn:undated"]
+        );
+        assert_eq!(
+            placed[2].anchoring,
+            Anchoring::Unanchored(Unanchored::Orphan)
+        );
+        assert!(replies(&placed[2]).is_empty());
     }
 
     #[test]

@@ -3073,3 +3073,348 @@ async fn escape_gives_up_a_region_half_drawn() {
     assert!(!app.has(".overlay.editor"));
     forget_everything();
 }
+
+// ------------------------------------------------------------------ replies
+
+/// The text of everything `selector` finds, in order.
+fn texts(app: &Mounted<impl Sized>, selector: &str) -> Vec<String> {
+    let found = app.root.query_selector_all(selector).unwrap();
+    (0..found.length())
+        .filter_map(|i| found.get(i)?.text_content())
+        .collect()
+}
+
+/// Whether there is a button labelled `label` in `within`.
+fn has_button(app: &Mounted<impl Sized>, within: &str, label: &str) -> bool {
+    texts(app, &format!("{within} button"))
+        .iter()
+        .any(|text| text.trim() == label)
+}
+
+/// The editor's Save button.
+fn save_button(app: &Mounted<impl Sized>) -> Element {
+    app.find(".overlay.editor button.primary")
+}
+
+/// Reply to the first entry of the sidebar with `text`.
+async fn reply_in_sidebar(app: &Mounted<impl Sized>, text: &str) {
+    let before = app.count(".sidebar .reply");
+    app.press(".sidebar .entry > .actions", "Reply");
+    until("the editor", || app.has(".overlay.editor textarea")).await;
+    app.type_comment(text);
+    // Off while it said nothing, until the editor hears it does.
+    until("saveable", || !off(save_button(app))).await;
+    app.press(".overlay.editor", "Save");
+    until("the reply", || app.count(".sidebar .reply") == before + 1).await;
+}
+
+#[wasm_bindgen_test]
+async fn a_reply_is_written_under_the_comment_it_answers() {
+    capture_downloads();
+    let app = mount().await;
+    let (window, document) = app.open("toy.html", DOCUMENT).await;
+    comment_on(
+        &app,
+        &window,
+        &document,
+        "alphabet",
+        "finite",
+        "Finite how?",
+    )
+    .await;
+    // From the comment's popover.
+    let (x, y) = centre_of(&document, "alphabet");
+    release(&document, x, y);
+    until("the popover", || app.has(".overlay.popover")).await;
+    app.press(".overlay.popover", "Reply");
+    until("the editor", || app.has(".overlay.editor textarea")).await;
+    // It says what it answers, and has no colour of its own.
+    assert_eq!(app.text(".overlay.editor .title"), "Reply");
+    assert_eq!(app.text(".overlay.editor blockquote"), "Finite how?");
+    assert!(!app.has(".overlay.editor .colours"));
+    assert_eq!(
+        app.find(".overlay.editor textarea")
+            .get_attribute("aria-label")
+            .as_deref(),
+        Some("Reply")
+    );
+    // Empty, it is not saved: not by the button, which is off, nor by the
+    // keys.
+    assert!(off(save_button(&app)));
+    chord(&app.find(".overlay.editor textarea").into(), "Enter", false);
+    app.press(".overlay.editor", "Save");
+    sleep(Duration::from_millis(50)).await;
+    assert!(app.has(".overlay.editor textarea"));
+    assert_eq!(app.count(".sidebar .reply"), 0);
+    app.type_comment("Finite: its letters are listed in §1.");
+    until("saveable", || !off(save_button(&app))).await;
+    app.press(".overlay.editor", "Save");
+    until("the reply", || app.count(".sidebar .entry .reply") == 1).await;
+    // Under the comment, in its entry: still one entry.
+    assert_eq!(app.count(".sidebar .entry"), 1);
+    assert_eq!(app.text(".sidebar h2"), "1 annotation and 1 reply");
+    assert_eq!(app.text(".sidebar .entry > .comment"), "Finite how?");
+    assert_eq!(
+        app.text(".sidebar .entry .reply .comment"),
+        "Finite: its letters are listed in §1."
+    );
+    tip_is(&app, "Undo", "Undo the new reply (Ctrl+Z)").await;
+    // A second, from the sidebar, after the first.
+    reply_in_sidebar(&app, "Thanks.").await;
+    assert_eq!(
+        texts(&app, ".sidebar .entry .reply .comment"),
+        ["Finite: its letters are listed in §1.", "Thanks."]
+    );
+    // Counted as the Markdown export counts them, below.
+    assert_eq!(app.text(".sidebar h2"), "1 annotation and 2 replies");
+    // The popover shows the thread.
+    release(&document, x, y);
+    until("the thread", || app.count(".overlay.popover .reply") == 2).await;
+    assert_eq!(
+        app.text(".overlay.popover > ol > li > .comment"),
+        "Finite how?"
+    );
+    // Laid out as in the sidebar: the popover's own list is of annotations,
+    // and what it gives them, a padding, a line between, a scroll, is not
+    // for the replies in a thread.
+    let window = web_sys::window().unwrap();
+    for (selector, property) in [
+        (".replies", "padding-left"),
+        (".replies", "margin-top"),
+        (".replies", "overflow-y"),
+        (".reply + .reply", "padding-top"),
+        (".reply + .reply", "border-top-style"),
+    ] {
+        assert_eq!(
+            computed(
+                &window,
+                &app.find(&format!(".overlay.popover {selector}")),
+                property
+            ),
+            computed(
+                &window,
+                &app.find(&format!(".sidebar {selector}")),
+                property
+            ),
+            "{selector} {property}"
+        );
+    }
+    key(&host().body().unwrap(), "Escape");
+    until("closed", || !app.has(".overlay.popover")).await;
+    // Written as the W3C says a reply is: an annotation `replying` to the
+    // comment, by its IRI; each after the comment it answers.
+    app.press(".export", "W3C annotations (.jsonld)");
+    let (_, exported) = last_download().expect("a download");
+    let value: serde_json::Value = serde_json::from_str(&exported).unwrap();
+    let items = value["first"]["items"].as_array().unwrap();
+    assert_eq!(value["total"], 3);
+    assert_eq!(items[0]["body"]["value"], "Finite how?");
+    let answered = items[0]["id"].clone();
+    for (item, said) in items[1..]
+        .iter()
+        .zip(["Finite: its letters are listed in §1.", "Thanks."])
+    {
+        assert_eq!(item["motivation"], "replying");
+        assert_eq!(item["target"], answered);
+        assert_eq!(item["body"]["value"], said);
+        assert_eq!(item["body"]["purpose"], "replying");
+    }
+    // In Markdown, a list under the comment.
+    app.press(".export", "Markdown (.md)");
+    let (_, markdown) = last_download().expect("a download");
+    assert!(
+        markdown.contains("\n> alphabet be finite\n\nFinite how? — "),
+        "{markdown}"
+    );
+    assert!(
+        markdown.contains("\n\n- Finite: its letters are listed in §1. — "),
+        "{markdown}"
+    );
+    assert!(markdown.contains("\n- Thanks. — "), "{markdown}");
+    assert!(
+        markdown.contains("1 annotation and 2 replies"),
+        "{markdown}"
+    );
+    // Opened again, the thread is kept.
+    app.open("toy.html", DOCUMENT).await;
+    until("kept", || {
+        app.count(".sidebar .entry") == 1 && app.count(".sidebar .entry .reply") == 2
+    })
+    .await;
+    forget_everything();
+}
+
+#[wasm_bindgen_test]
+async fn a_reply_is_edited_and_deleted_as_a_comment_is_and_a_thread_goes_whole() {
+    let app = mount().await;
+    let (window, document) = app.open("toy.html", DOCUMENT).await;
+    comment_on(
+        &app,
+        &window,
+        &document,
+        "alphabet",
+        "finite",
+        "Finite how?",
+    )
+    .await;
+    reply_in_sidebar(&app, "First reply.").await;
+    reply_in_sidebar(&app, "Second reply.").await;
+    // Edited where it is, in the editor of a reply.
+    app.press(".sidebar .reply", "Edit");
+    until("the editor", || app.has(".overlay.editor textarea")).await;
+    assert_eq!(app.text(".overlay.editor .title"), "Edit reply");
+    assert_eq!(app.text(".overlay.editor blockquote"), "Finite how?");
+    assert!(!app.has(".overlay.editor .colours"));
+    let area: web_sys::HtmlTextAreaElement = app.find(".overlay.editor textarea").unchecked_into();
+    assert_eq!(area.value(), "First reply.");
+    // Emptied, it is not saved: not by the button, which is off, nor by
+    // the keys.
+    app.type_comment("  ");
+    until("off", || off(save_button(&app))).await;
+    chord(&app.find(".overlay.editor textarea").into(), "Enter", false);
+    sleep(Duration::from_millis(50)).await;
+    assert!(app.has(".overlay.editor textarea"));
+    assert_eq!(app.text(".sidebar .reply .comment"), "First reply.");
+    app.type_comment("First reply, revised.");
+    until("on", || !off(save_button(&app))).await;
+    app.press(".overlay.editor", "Save");
+    until("revised", || {
+        texts(&app, ".sidebar .reply .comment") == ["First reply, revised.", "Second reply."]
+    })
+    .await;
+    tip_is(&app, "Undo", "Undo the change to a reply (Ctrl+Z)").await;
+    // Deleted alone, on the second press.
+    app.press(".sidebar .reply", "Delete");
+    until("asked", || {
+        app.text(".sidebar .reply").contains("Confirm delete")
+    })
+    .await;
+    app.press(".sidebar .reply", "Confirm delete");
+    until("gone", || app.count(".sidebar .reply") == 1).await;
+    assert_eq!(app.text(".sidebar .reply .comment"), "Second reply.");
+    assert_eq!(app.text(".sidebar .entry > .comment"), "Finite how?");
+    tip_is(&app, "Undo", "Undo the deletion of a reply (Ctrl+Z)").await;
+    // The comment takes its replies with it, as its button says once
+    // pressed: one step to undo.
+    app.press(".sidebar .entry > .actions", "Delete");
+    until("asked", || {
+        has_button(&app, ".sidebar .entry > .actions", "Delete with its reply")
+    })
+    .await;
+    app.press(".sidebar .entry > .actions", "Delete with its reply");
+    until("all gone", || app.count(".sidebar .entry") == 0).await;
+    assert_eq!(app.text(".sidebar h2"), "No annotations yet");
+    tip_is(&app, "Undo", "Undo the deletion of a thread (Ctrl+Z)").await;
+    click(history_button(&app, "Undo"));
+    until("back whole", || {
+        app.count(".sidebar .entry") == 1
+            && texts(&app, ".sidebar .reply .comment") == ["Second reply."]
+    })
+    .await;
+    // A reply's buttons show as the entry's own do: to a device without
+    // hover always, as headless Chrome is, and else on hover and to the
+    // keyboard in the entry, since what is hidden cannot take the focus.
+    let window = web_sys::window().unwrap();
+    let edit = app.find(".sidebar .reply .actions button");
+    let hovers = !window
+        .match_media("(hover: none)")
+        .unwrap()
+        .is_some_and(|query| query.matches());
+    let before = if hovers { "hidden" } else { "visible" };
+    assert_eq!(computed(&window, &edit, "visibility"), before);
+    app.find(".sidebar .entry")
+        .unchecked_into::<HtmlElement>()
+        .focus()
+        .unwrap();
+    until("shown", || {
+        computed(&window, &edit, "visibility") == "visible"
+    })
+    .await;
+    // Replying to a comment that goes meanwhile, by a redo here, closes the
+    // editor and gives back what was written.
+    reply_editor(&app).await;
+    app.type_comment("Lost words.");
+    click(history_button(&app, "Redo"));
+    until("closed", || !app.has(".overlay.editor")).await;
+    assert_eq!(app.count(".sidebar .entry"), 0);
+    assert!(
+        app.text(".notice").starts_with(
+            "The annotation you were replying to is gone. Your reply was: Lost words. "
+        ),
+        "{}",
+        app.text(".notice")
+    );
+    forget_everything();
+}
+
+/// Open the editor of a reply to the sidebar's first entry.
+async fn reply_editor(app: &Mounted<impl Sized>) {
+    app.press(".sidebar .entry > .actions", "Reply");
+    until("the editor", || app.has(".overlay.editor textarea")).await;
+}
+
+#[wasm_bindgen_test]
+async fn a_reply_whose_annotation_is_not_here_is_listed_apart_until_it_is() {
+    let app = mount().await;
+    app.open("toy.html", DOCUMENT).await;
+    // Someone's reply to a highlight, come alone.
+    let reply = serde_json::json!({
+        "id": "urn:uuid:reply",
+        "type": "Annotation",
+        "motivation": "replying",
+        "created": "2026-12-16T10:00:00Z",
+        "creator": {"type": "Person", "name": "Ana"},
+        "body": {"type": "TextualBody", "value": "Why this one?", "purpose": "replying"},
+        "target": "urn:uuid:highlight"
+    });
+    import(&app, "reply.jsonld", &reply.to_string());
+    until("listed apart", || {
+        app.count(".sidebar .entry.unanchored") == 1
+    })
+    .await;
+    assert!(app.text(".sidebar h3").starts_with("Unanchored (1)"));
+    assert_eq!(
+        app.text(".sidebar .entry.unanchored blockquote"),
+        "A reply to an annotation that is not here"
+    );
+    assert_eq!(
+        app.text(".sidebar .entry.unanchored > .comment"),
+        "Why this one?"
+    );
+    // A reply to it would be as lost.
+    assert!(has_button(
+        &app,
+        ".sidebar .entry.unanchored > .actions",
+        "Edit"
+    ));
+    assert!(!has_button(
+        &app,
+        ".sidebar .entry.unanchored > .actions",
+        "Reply"
+    ));
+    // The highlight comes too: the reply is in its thread. A highlight can
+    // be replied to, as a comment can.
+    let highlight = serde_json::json!({
+        "id": "urn:uuid:highlight",
+        "type": "Annotation",
+        "motivation": "highlighting",
+        "target": {
+            "source": "ni:///sha-256;elsewhere",
+            "selector": {"type": "TextQuoteSelector", "exact": "alphabet"}
+        }
+    });
+    import(&app, "highlight.jsonld", &highlight.to_string());
+    until("in its thread", || {
+        app.count(".sidebar .entry") == 1 && app.count(".sidebar .entry .reply") == 1
+    })
+    .await;
+    assert!(!app.has(".sidebar .entry.unanchored"));
+    assert_eq!(app.text(".sidebar .entry > .comment"), "Highlight");
+    assert_eq!(app.text(".sidebar .entry .reply .comment"), "Why this one?");
+    assert!(
+        app.text(".sidebar .entry .reply .meta")
+            .contains("Ana · 2026-12-16")
+    );
+    assert!(has_button(&app, ".sidebar .entry > .actions", "Reply"));
+    forget_everything();
+}

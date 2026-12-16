@@ -23,6 +23,9 @@ server and no account, and once opened works offline too.
   colour included, or delete it. Where annotations overlap, the highlight
   is darker, so that a word annotated inside an annotated paragraph still
   shows.
+- **Reply** to a comment or a highlight, from its popover or the sidebar:
+  the replies are listed under it, in the order they were made, and go
+  with it when it is deleted.
 - **Comment on an element**, a figure, a table, a section, with the
   picker in the bar or `e`: the element under the pointer is outlined, ↑
   and ↓ climb to its parent and back, and a click takes it. It gets a

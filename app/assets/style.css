@@ -434,7 +434,9 @@ main {
 	background: var(--bg);
 }
 
-.overlay.popover ol {
+/* The popover's own list, of the annotations under the pointer; not the
+   replies in their threads, which are laid out as in the sidebar. */
+.overlay.popover > ol {
 	list-style: none;
 	margin: 0;
 	padding: 0;
@@ -442,11 +444,11 @@ main {
 	overflow-y: auto;
 }
 
-.overlay.popover li {
+.overlay.popover > ol > li {
 	padding: 0.5rem 0.65rem;
 }
 
-.overlay.popover li + li {
+.overlay.popover > ol > li + li {
 	border-top: 1px solid var(--line);
 }
 
@@ -561,10 +563,42 @@ blockquote {
 	visibility: hidden;
 }
 
-.entry:hover .actions,
+/* An entry's own, over it; a reply's, over the reply; all of them to
+   the keyboard, which reaches only what shows. */
+.entry:hover > .actions,
+.entry .reply:hover .actions,
 .entry:focus-within .actions,
 .entry .actions:has(.danger) {
 	visibility: visible;
+}
+
+/* A thread's replies, under what they answer: indented by a rule in its
+   colour. */
+.replies {
+	list-style: none;
+	margin: 0.35rem 0 0;
+	padding: 0 0 0 0.6rem;
+	border-left: 2px solid var(--mark, var(--line));
+}
+
+.reply + .reply {
+	margin-top: 0.35rem;
+}
+
+.reply .comment {
+	margin: 0;
+}
+
+/* A reply's Edit and Delete end its byline, rather than take a row. */
+.reply .actions {
+	display: inline-flex;
+	margin: 0 0 0 auto;
+	gap: 0.25rem;
+}
+
+.reply .actions button {
+	font-size: 0.75rem;
+	padding: 0 0.4rem;
 }
 
 .entry.unanchored {

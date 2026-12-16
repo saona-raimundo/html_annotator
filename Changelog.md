@@ -8,6 +8,24 @@ Also, we try to adhere to the [Conventional Commits specification](https://www.c
 
 ## Unreleased
 
+- Replies. A comment, or a highlight, is replied to from its popover or
+  its entry in the sidebar, in an editor that quotes what it answers; its
+  replies are listed under it in both, in the order they were made, each
+  edited and deleted as a comment is. Deleting a comment deletes its
+  replies with it, in one step to undo, and its Delete button says how
+  many once pressed. A reply is an annotation of its own, `replying`
+  (§3.3.5) to the other by its IRI, as in the Vocabulary's example
+  (§2.3.12), with a `TextualBody` whose purpose is `replying`: it travels
+  in the same files and merges by id, so that a collaborator's replies
+  join their threads. Threads are flat: a reply to a reply joins the
+  thread its chain began from. A reply whose annotation is not here is
+  listed under *Unanchored*. The W3C export and *Save with annotations*
+  write each thread after its annotation, and the Markdown export lists
+  the replies under it. The sidebar's heading and the Markdown export
+  count the replies apart, *1 annotation and 2 replies*. The core makes a
+  reply with `Annotation::reply`, reads one as `About::Reply`, threads
+  annotations with `threads` and `answers`, and `place` gives each placed
+  annotation its `replies`.
 - Comments on a region of an image. While picking, a drag on an image, a
   drawing, a canvas or a video draws a rectangle, and takes that region of
   it; a click still takes the whole element, and the label says that a

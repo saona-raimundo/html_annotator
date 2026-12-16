@@ -45,7 +45,8 @@ impl Ui {
         format!("{stem}.{ending}")
     }
 
-    /// Every annotation as one `AnnotationCollection`, in reading order.
+    /// Every annotation as one `AnnotationCollection`, in reading order,
+    /// each followed by the replies in its thread.
     pub fn jsonld(&self) -> Option<String> {
         let reading = self.reading.get_untracked()?;
         let label = format!("Annotations on «{}»", self.label());
@@ -53,7 +54,8 @@ impl Ui {
             let ordered: Vec<Annotation> = self
                 .placed(annotations, &reading)
                 .into_iter()
-                .map(|placed| placed.annotation.clone())
+                .flat_map(|placed| std::iter::once(placed.annotation).chain(placed.replies))
+                .cloned()
                 .collect();
             let collection = export(&ordered, uuid(), uuid(), Some(label));
             serde_json::to_string_pretty(&collection).ok()

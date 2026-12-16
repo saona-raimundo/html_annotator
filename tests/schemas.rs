@@ -10,6 +10,8 @@
 //! * every optional feature the specification says this tool implements
 //!   (creator, created, generator, a TextualBody, a specific resource with a
 //!   TimeState and both selectors…) is found, by name;
+//! * a reply's motivation and its text's purpose are among those the model
+//!   lists;
 //! * and, to check the harness rather than the crate, every example of the
 //!   Recommendation passes every MUST too.
 
@@ -119,9 +121,15 @@ fn definitions() -> Vec<(String, Value)> {
 /// One of the suite's definitions of a specific resource's parts,
 /// `specificResource.json#/definitions/{name}`, compiled on its own.
 fn definition(name: &str) -> jsonschema::Validator {
+    definition_in("specificResource.json", name)
+}
+
+/// One of the suite's definitions, `{file}#/definitions/{name}`, compiled on
+/// its own.
+fn definition_in(file: &str, name: &str) -> jsonschema::Validator {
     let schema = serde_json::json!({
         "id": "definition.json",
-        "$ref": format!("specificResource.json#/definitions/{name}")
+        "$ref": format!("{file}#/definitions/{name}")
     });
     jsonschema::options()
         .with_draft(jsonschema::Draft::Draft4)
@@ -406,6 +414,67 @@ fn a_region_is_a_css_selector_refined_by_a_media_fragment_the_suite_recognises()
     let mut broken = fragment.clone();
     broken.as_object_mut().unwrap().remove("conformsTo");
     assert!(!conforms.is_valid(&broken));
+}
+
+/// A reply to the edited comment of [`ours`], as the app makes one.
+fn reply() -> Annotation {
+    Annotation::reply(
+        "urn:uuid:7e4c5d6f-8a9b-4c0d-9e1f-3a4b5c6d7e8f".to_string(),
+        timestamp(1_791_730_000_000).unwrap(),
+        Some(Agent::person(
+            "urn:uuid:3e1f2d4c-5b6a-4789-8a0b-1c2d3e4f5a6b".to_string(),
+            "Renée".to_string(),
+        )),
+        &ours()[0].id,
+        "It is: the example in §3 has a constant factor.",
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_reply_meets_every_must_and_replies_in_the_suite_s_terms() {
+    let value = serde_json::to_value(reply()).unwrap();
+    let musts = assertions("annotations/annotationMusts.test");
+    assert_eq!(failing(&musts, "must", &value), Vec::<String>::new());
+    // The comment answered, by its IRI.
+    assert_eq!(value["target"], serde_json::json!(ours()[0].id));
+    let mut found: Vec<String> = Vec::new();
+    for test in [
+        "annotations/annotationOptionals.test",
+        "annotations/annotationsAgentOptionals.test",
+    ] {
+        found.extend(holding(&assertions(test), &value));
+    }
+    for promised in [
+        "3.3.1-annotationCreatedImplemented",
+        "3.3.1-annotationCreatorImplemented",
+        "3.3.1-annotationGeneratorImplemented",
+        "3.3.5-annotationMotivationImplemented",
+        "3.2.4-bodyETBTypeTextualBody",
+        "3.2.1-bodyFormat",
+        "3.3.5-bodyPurpose",
+        "3.3.1-bodyCreator",
+        "3.3.1-bodyCreated",
+    ] {
+        assert!(
+            found.iter().any(|name| name == promised),
+            "{promised} is not met; met are {found:?}"
+        );
+    }
+    // `replying` is one of the motivations the model lists (§3.3.5), for the
+    // annotation and, as its purpose, for its text; and the checks mean
+    // something, since a word it does not list fails them.
+    let motivation = definition_in("annotations.json", "motivationRecognizedIfPresent");
+    let purpose = definition_in("otherProperties.json", "purposeRecognizedIfPresent");
+    assert_eq!(value["motivation"], "replying");
+    assert_eq!(value["body"]["purpose"], "replying");
+    assert!(motivation.is_valid(&value));
+    assert!(purpose.is_valid(&value["body"]));
+    let mut broken = value.clone();
+    broken["motivation"] = serde_json::json!("answering");
+    broken["body"]["purpose"] = serde_json::json!("answering");
+    assert!(!motivation.is_valid(&broken));
+    assert!(!purpose.is_valid(&broken["body"]));
 }
 
 #[test]

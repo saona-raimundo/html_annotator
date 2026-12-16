@@ -152,6 +152,15 @@ impl Ui {
                 self.notice.set(Some(notice));
                 self.overlay.set(Overlay::None);
             }
+            Overlay::Editor(Editing::Reply(to)) if !exists(&to) => {
+                let draft = self.draft.get_untracked();
+                let mut notice = "The annotation you were replying to is gone.".to_string();
+                if !draft.trim().is_empty() {
+                    notice.push_str(&format!(" Your reply was: {draft}"));
+                }
+                self.notice.set(Some(notice));
+                self.overlay.set(Overlay::None);
+            }
             _ => {}
         }
     }

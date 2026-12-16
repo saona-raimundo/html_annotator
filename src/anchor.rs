@@ -86,6 +86,9 @@ pub enum Unanchored {
     NoSelector,
     /// The quote is not in the document, even with whitespace folded.
     NotFound,
+    /// A reply to an annotation that is not here, deleted or never shared,
+    /// directly or through the replies between them.
+    Orphan,
 }
 
 impl std::fmt::Display for Unanchored {
@@ -93,6 +96,7 @@ impl std::fmt::Display for Unanchored {
         match self {
             Unanchored::NoSelector => f.write_str("no quote or position selector to anchor by"),
             Unanchored::NotFound => f.write_str("the quoted text is not in this document"),
+            Unanchored::Orphan => f.write_str("the annotation it replies to is not here"),
         }
     }
 }

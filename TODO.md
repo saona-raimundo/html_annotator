@@ -112,9 +112,34 @@ fragment, `xywh=percent:…` (§4.2.1).
 
 ## 3. Replies
 
+**Done**, as planned below (see the Changelog). What was settled on the
+way:
+
+- A highlight can be replied to, as a comment can: the other way to say
+  something about another reader's highlight, editing it, would put the
+  words under their name.
+- A reply's text is a `TextualBody` whose purpose is `replying`, as the
+  annotation's motivation is; a purpose is a motivation (Vocabulary
+  §2.2.9). A reply has no colour of its own, cannot be saved empty, and
+  is not emptied.
+- A reply made here answers the annotation that begins its thread. One
+  that answers a reply, from another tool, joins the thread its chain
+  began from; deleting an annotation deletes every reply whose chain leads
+  to it, and the Delete button, once pressed, says how many go with it.
+- A reply whose chain does not reach an annotation that is here, deleted,
+  never shared, or in a loop, is listed under *Unanchored*, and cannot be
+  replied to: the reply would be as lost.
+- The W3C export and *Save with annotations* write each annotation and
+  then the replies in its thread.
+- Not done: a reply to a particular reply in the interface (threads are
+  flat), and a reply to something other than an annotation, which the
+  motivation allows ("a previous statement, either an Annotation or
+  another resource"); one that names this document is listed as lost.
+
 **W3C: yes.** A reply is an annotation with the motivation `replying`
-(§3.3.5) whose target is the annotation it answers, by its id; it travels
-in the same files, and import merges replies from several people by id.
+(§3.3.5) whose target is the annotation it answers, by its id, as in the
+Vocabulary's example of `replying` (§2.3.12); it travels in the same
+files, and import merges replies from several people by id.
 
 Decided:
 
@@ -130,7 +155,8 @@ Decided:
 - Interface: the popover and the sidebar show each thread; *Reply* opens
   an editor; a reply is edited and deleted as a comment is; a reply whose
   comment is gone is listed under *Unanchored*.
-- Open: whether a highlight with no comment can be replied to.
+- Open: whether a highlight with no comment can be replied to. (Yes,
+  above.)
 
 ## Later, to discuss: suggested edits
 

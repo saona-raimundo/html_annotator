@@ -14,7 +14,7 @@ use std::sync::Arc;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
-use super::{Kind, Ui, View, icons, settings};
+use super::{Kind, Reply, Ui, View, icons, settings};
 
 /// How much of a quote an entry shows.
 const EXCERPT: usize = 240;
@@ -196,6 +196,11 @@ pub fn Sidebar() -> impl IntoView {
                     .into_iter()
                     .partition(|view| view.unanchored.is_none());
                 let total = anchored.len() + unanchored.len();
+                let replies = anchored
+                    .iter()
+                    .chain(&unanchored)
+                    .map(|view| view.replies.len())
+                    .sum();
                 // One stop for Tab in the list: the current entry, or the
                 // first while none of these is current.
                 let ids: Arc<[String]> = anchored
@@ -249,13 +254,7 @@ pub fn Sidebar() -> impl IntoView {
                         }
                     });
                 view! {
-                    <h2>
-                        {match total {
-                            0 => "No annotations yet".to_string(),
-                            1 => "1 annotation".to_string(),
-                            n => format!("{n} annotations"),
-                        }}
-                    </h2>
+                    <h2>{count(total, replies)}</h2>
                     // A note on the whole document, which comes first.
                     <p class="note">
                         <button
@@ -300,7 +299,7 @@ fn Entry(view: View, stop: Signal<bool>) -> impl IntoView {
         let id = id.clone();
         move || ui.confirming.with(|c| c.as_deref() == Some(id.as_str()))
     };
-    let label = confirming.clone();
+    let label = delete_label(ui, id.clone());
     let places = view.spans.len();
     let current = {
         let id = id.clone();
@@ -368,6 +367,7 @@ fn Entry(view: View, stop: Signal<bool>) -> impl IntoView {
             <p class="meta">
                 // What it is about, when not text.
                 {match &view.kind {
+                    Kind::Reply => None,
                     Kind::Element { what, .. } => {
                         Some(view! { <span class="badge about">{what.clone()}</span> }.into_any())
                     }
@@ -409,19 +409,123 @@ fn Entry(view: View, stop: Signal<bool>) -> impl IntoView {
                         }
                     })}
             </p>
+            <Replies replies=view.replies.clone() />
             <p class="actions">
                 <button on:click=edit>"Edit"</button>
                 <button on:click=delete class:danger=confirming>
-                    {move || if label() { "Confirm delete" } else { "Delete" }}
+                    {label}
                 </button>
+                {(view.kind != Kind::Reply)
+                    .then(|| {
+                        let id = id.clone();
+                        view! {
+                            <button on:click=move |ev| {
+                                ev.stop_propagation();
+                                ui.reply(&id);
+                            }>"Reply"</button>
+                        }
+                    })}
             </p>
         </li>
     }
 }
 
+/// The replies in a thread, each with its byline and what can be done to
+/// it; nothing when there are none.
+#[component]
+pub fn Replies(replies: Vec<Reply>) -> impl IntoView {
+    let ui = expect_context::<Ui>();
+    (!replies.is_empty()).then(|| {
+        let items = replies
+            .into_iter()
+            .map(|reply| {
+                let id = reply.id.clone();
+                // Clicks stop here: in the sidebar, the entry around takes
+                // one to bring its annotation into view.
+                let edit = {
+                    let id = id.clone();
+                    move |ev: leptos::ev::MouseEvent| {
+                        ev.stop_propagation();
+                        ui.edit(&id);
+                    }
+                };
+                let delete = {
+                    let id = id.clone();
+                    move |ev: leptos::ev::MouseEvent| {
+                        ev.stop_propagation();
+                        ui.press_delete(&id);
+                    }
+                };
+                let confirming = {
+                    let id = id.clone();
+                    move || ui.confirming.with(|c| c.as_deref() == Some(id.as_str()))
+                };
+                let label = delete_label(ui, id.clone());
+                view! {
+                    <li class="reply" data-id=id>
+                        <p class="comment">{reply.comment.clone()}</p>
+                        <p class="meta">
+                            <span>{byline(&reply.creator, &reply.date)}</span>
+                            <span class="actions">
+                                <button on:click=edit>"Edit"</button>
+                                <button on:click=delete class:danger=confirming>
+                                    {label}
+                                </button>
+                            </span>
+                        </p>
+                    </li>
+                }
+            })
+            .collect_view();
+        view! { <ol class="replies" aria-label="Replies">{items}</ol> }
+    })
+}
+
+/// How many annotations there are, and replies in their threads, as the
+/// Markdown export counts them.
+fn count(annotations: usize, replies: usize) -> String {
+    let annotations = match annotations {
+        0 => return "No annotations yet".to_string(),
+        1 => "1 annotation".to_string(),
+        n => format!("{n} annotations"),
+    };
+    match replies {
+        0 => annotations,
+        1 => format!("{annotations} and 1 reply"),
+        n => format!("{annotations} and {n} replies"),
+    }
+}
+
+/// What the Delete button of annotation `id` says: *Delete*, or, once
+/// pressed and waiting for a second press, what will go.
+pub fn delete_label(ui: Ui, id: String) -> impl Fn() -> String + Clone + 'static {
+    move || {
+        if ui.confirming.with(|c| c.as_deref() == Some(id.as_str())) {
+            confirm_label(ui.answers(&id))
+        } else {
+            "Delete".to_string()
+        }
+    }
+}
+
+/// What a Delete button says once pressed, when it waits for a second
+/// press: what will go, the replies to it included.
+fn confirm_label(replies: usize) -> String {
+    match replies {
+        0 => "Confirm delete".to_string(),
+        1 => "Delete with its reply".to_string(),
+        n => format!("Delete with its {n} replies"),
+    }
+}
+
 /// "Rai · 2026-10-11", whichever parts there are.
 pub fn meta(view: &View) -> String {
-    [view.creator.clone(), view.date.clone()]
+    byline(&view.creator, &view.date)
+}
+
+/// Who and when, whichever there are.
+fn byline(creator: &Option<String>, date: &Option<String>) -> String {
+    [creator.clone(), date.clone()]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()

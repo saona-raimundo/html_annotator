@@ -116,6 +116,18 @@ pub struct View {
     pub approximate: bool,
     pub colour: Colour,
     pub kind: Kind,
+    /// The replies in its thread, in the order they were made.
+    pub replies: Vec<Reply>,
+}
+
+/// A reply, as its thread shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reply {
+    pub id: String,
+    pub comment: String,
+    pub creator: Option<String>,
+    /// UTC date of its last change.
+    pub date: Option<String>,
 }
 
 /// What an annotation is about, as the interface shows it.
@@ -137,6 +149,8 @@ pub enum Kind {
     },
     /// The whole document, before everything in it.
     Document,
+    /// A reply to an annotation that is not here, listed on its own.
+    Reply,
 }
 
 /// What an overlay is placed by.
@@ -164,7 +178,7 @@ impl View {
             Kind::Region { css, region, .. } if self.unanchored.is_none() => {
                 Some(Anchor::Region(css.clone(), *region))
             }
-            Kind::Element { .. } | Kind::Region { .. } => None,
+            Kind::Element { .. } | Kind::Region { .. } | Kind::Reply => None,
             Kind::Text => self.spans.first().map(|&span| Anchor::Text(span)),
         }
     }
@@ -190,6 +204,7 @@ impl View {
             Kind::Element { what, .. } if excerpt.trim().is_empty() => what.clone(),
             // A region reads as where it lies in its image.
             Kind::Region { region, what, .. } => format!("{what}, {}", region.describe()),
+            Kind::Reply => "A reply to an annotation that is not here".to_string(),
             _ => excerpt,
         };
         View {
@@ -218,6 +233,16 @@ impl View {
             colour: annotation.colour(),
             kind,
             spans,
+            replies: placed
+                .replies
+                .iter()
+                .map(|reply| Reply {
+                    id: reply.id.clone(),
+                    comment: reply.comment().unwrap_or_default().to_string(),
+                    creator: reply.creator_name().map(str::to_string),
+                    date: reply.last_change().and_then(html_annotator::date),
+                })
+                .collect(),
         }
     }
 }
@@ -247,7 +272,8 @@ fn anchor_in_frame(frame: &Option<Frame>, annotation: &Annotation) -> Option<Anc
                     }
                 }),
         ),
-        About::Text | About::Other => None,
+        // A reply is in a thread, and never anchored itself.
+        About::Text | About::Other | About::Reply(_) => None,
     }
 }
 
@@ -264,6 +290,7 @@ fn kind_in_frame(frame: &Option<Frame>, annotation: &Annotation) -> Kind {
             region,
             what: what_in_frame(frame, css),
         },
+        About::Reply(_) => Kind::Reply,
         About::Text | About::Other => Kind::Text,
     }
 }
@@ -362,6 +389,8 @@ pub enum Editing {
     NewRegion(String, Region),
     /// A note on the whole document.
     NewDocument,
+    /// A reply to the annotation with this id, in its thread.
+    Reply(String),
 }
 
 /// The loaded frame, as the DOM layer sees it.
@@ -564,6 +593,33 @@ impl Ui {
     pub fn view(&self, id: &str) -> Option<View> {
         self.views
             .with_untracked(|views| views.iter().find(|view| view.id == id).cloned())
+    }
+
+    /// The thread annotation `id` is in: its own, or that of the annotation
+    /// its reply is listed under.
+    pub fn thread(&self, id: &str) -> Option<View> {
+        self.views.with_untracked(|views| {
+            views
+                .iter()
+                .find(|view| view.id == id || view.replies.iter().any(|reply| reply.id == id))
+                .cloned()
+        })
+    }
+
+    /// Whether annotation `id` is a reply.
+    pub fn is_reply(&self, id: &str) -> bool {
+        self.annotations.with_untracked(|annotations| {
+            annotations
+                .iter()
+                .any(|a| a.id == id && a.replies_to().is_some())
+        })
+    }
+
+    /// How many replies go with annotation `id` when it is deleted: those to
+    /// it, and those to them.
+    pub fn answers(&self, id: &str) -> usize {
+        self.annotations
+            .with(|annotations| html_annotator::answers(annotations, id).len())
     }
 
     /// Every span of the annotations about text with these ids.
@@ -996,7 +1052,8 @@ impl Ui {
                 Editing::Existing(_)
                 | Editing::NewElement(_)
                 | Editing::NewRegion(..)
-                | Editing::NewDocument,
+                | Editing::NewDocument
+                | Editing::Reply(_),
             ) => overlay.clone(),
             Overlay::Menu(span) => follow(span).map_or(Overlay::None, Overlay::Menu),
             Overlay::Popover {
@@ -1193,6 +1250,14 @@ impl Ui {
         self.overlay.set(Overlay::Editor(Editing::New(span)));
     }
 
+    /// Open the editor for a reply to annotation `id`.
+    pub fn reply(&self, id: &str) {
+        self.draft.set(String::new());
+        self.confirming.set(None);
+        self.overlay
+            .set(Overlay::Editor(Editing::Reply(id.to_string())));
+    }
+
     /// Open the editor on the comment of annotation `id`.
     pub fn edit(&self, id: &str) {
         let (comment, colour) = self.annotations.with_untracked(|annotations| {
@@ -1244,7 +1309,25 @@ impl Ui {
                     self.make(target, &draft);
                 }
             }
+            Overlay::Editor(Editing::Reply(to)) => {
+                let creator = self.settings.with_untracked(Settings::creator);
+                // A reply that says nothing is not made, and the editor
+                // stays open.
+                let Some(reply) = Annotation::reply(uuid(), now(), creator, &to, &draft) else {
+                    return;
+                };
+                self.record("the new reply", || {
+                    self.annotations
+                        .update(|annotations| annotations.push(reply));
+                });
+                self.overlay.set(Overlay::None);
+            }
             Overlay::Editor(Editing::Existing(id)) => {
+                // A reply is not emptied: it would say nothing.
+                let reply = self.is_reply(&id);
+                if reply && draft.trim().is_empty() {
+                    return;
+                }
                 // What changed of its text and its colour, both one step to
                 // undo. Saved as it was, it is left as it was, its date
                 // included: nothing to undo.
@@ -1261,6 +1344,7 @@ impl Ui {
                         })
                 });
                 let what = match (text, hue) {
+                    (true, _) if reply => "the change to a reply",
                     (true, true) => "the change to a comment and its colour",
                     (true, false) => "the change to a comment",
                     (false, true) => "the change of colour",
@@ -1333,20 +1417,35 @@ impl Ui {
         }
     }
 
+    /// Delete annotation `id`, and the replies to it with it: one step to
+    /// undo.
     pub fn delete(&self, id: &str) {
-        self.record("the deletion", || {
+        let gone: Vec<String> = self.annotations.with_untracked(|annotations| {
+            std::iter::once(id)
+                .chain(html_annotator::answers(annotations, id))
+                .map(str::to_string)
+                .collect()
+        });
+        let what = match (gone.len(), self.is_reply(id)) {
+            (1, true) => "the deletion of a reply",
+            (1, false) => "the deletion",
+            _ => "the deletion of a thread",
+        };
+        self.record(what, || {
             self.annotations
-                .update(|annotations| annotations.retain(|a| a.id != id));
+                .update(|annotations| annotations.retain(|a| !gone.contains(&a.id)));
         });
         self.confirming.set(None);
         self.overlay.update(|overlay| match overlay {
             Overlay::Popover { ids, .. } => {
-                ids.retain(|known| known != id);
+                ids.retain(|known| !gone.contains(known));
                 if ids.is_empty() {
                     *overlay = Overlay::None;
                 }
             }
-            Overlay::Editor(Editing::Existing(editing)) if editing == id => {
+            Overlay::Editor(Editing::Existing(editing) | Editing::Reply(editing))
+                if gone.contains(editing) =>
+            {
                 *overlay = Overlay::None
             }
             _ => {}
