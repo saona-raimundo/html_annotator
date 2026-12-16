@@ -14,6 +14,10 @@
 //!   lists;
 //! * the replies the export for an LLM asks a model to fill in meet every
 //!   MUST once filled, as software's, in Markdown, and come back as replies;
+//! * the questions put to models in `tests/llm`, written as the app writes
+//!   annotations, meet every MUST too, and the answers real models gave
+//!   meet them and come back as replies, each under the thread it was asked
+//!   for;
 //! * and, to check the harness rather than the crate, every example of the
 //!   Recommendation passes every MUST too.
 
@@ -579,6 +583,153 @@ fn the_replies_an_llm_fills_in_meet_every_must_and_come_back_as_replies() {
         Some("It is tight: the variance is $\\frac{p(1-p)}{n}$.")
     );
     assert!(!llm::mangled(annotations[3].comment().unwrap()));
+}
+
+#[test]
+fn the_questions_for_an_llm_meet_every_must_and_import_whole() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/llm/questions.jsonld");
+    let text = std::fs::read_to_string(path).unwrap();
+    let collection: Value = serde_json::from_str(&text).unwrap();
+    let musts = assertions("collections/collectionMusts.test");
+    assert_eq!(failing(&musts, "must", &collection), Vec::<String>::new());
+    let mut page = collection["first"].clone();
+    page["@context"] = collection["@context"].clone();
+    let musts = assertions("collections/pages/pageMusts.test");
+    assert_eq!(failing(&musts, "must", &page), Vec::<String>::new());
+
+    // Each annotation in the page, given the collection's context.
+    let musts = assertions("annotations/annotationMusts.test");
+    let items = collection["first"]["items"].as_array().unwrap();
+    for item in items {
+        let mut annotation = item.clone();
+        annotation["@context"] = collection["@context"].clone();
+        assert_eq!(
+            failing(&musts, "must", &annotation),
+            Vec::<String>::new(),
+            "{}",
+            item["id"]
+        );
+    }
+
+    // Imported, every reply answers a question in the file.
+    let imported = import(&text).unwrap();
+    assert_eq!(imported.annotations.len(), items.len());
+    let questions: Vec<&str> = imported
+        .annotations
+        .iter()
+        .filter(|annotation| annotation.replies_to().is_none())
+        .map(|annotation| annotation.id.as_str())
+        .collect();
+    assert_eq!(questions.len(), 10);
+    for annotation in &imported.annotations {
+        if let Some(to) = annotation.replies_to() {
+            assert!(questions.contains(&to), "{} answers {to}", annotation.id);
+        }
+    }
+}
+
+/// What a model's answer in `tests/llm/answers` makes of the questions it
+/// was given: replies new, refused, left out as blank, and holding TeX that
+/// JSON escapes took.
+struct Outcome {
+    added: usize,
+    refused: usize,
+    empty: usize,
+    mangled: usize,
+}
+
+/// Each answer kept, and what it is to come to.
+const ANSWERS: [(&str, Outcome); 1] = [(
+    "haiku-4.5-low.md",
+    Outcome {
+        added: 9,
+        refused: 0,
+        empty: 0,
+        mangled: 0,
+    },
+)];
+
+#[test]
+fn the_answers_of_real_models_come_back_as_replies() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/llm");
+    let read = |path: PathBuf| std::fs::read_to_string(path).unwrap();
+    let questions = import(&read(dir.join("questions.jsonld")))
+        .unwrap()
+        .annotations;
+    // The replies the export asks for: their ids and targets.
+    let export = read(dir.join("quarto-1.8.27.llm.md"));
+    let start = export.rfind("```json\n").unwrap() + "```json\n".len();
+    let end = start + export[start..].find("\n```").unwrap();
+    let asked: Value = serde_json::from_str(&export[start..end]).unwrap();
+    let asked: BTreeMap<&str, &str> = asked
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|reply| {
+            (
+                reply["id"].as_str().unwrap(),
+                reply["target"].as_str().unwrap(),
+            )
+        })
+        .collect();
+
+    // Every answer kept is one this test knows what to expect of. A model's
+    // thinking, kept beside its answer, is not one.
+    let mut kept: Vec<String> = std::fs::read_dir(dir.join("answers"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.ends_with(".md"))
+        .collect();
+    kept.sort();
+    let mut known: Vec<&str> = ANSWERS.iter().map(|(file, _)| *file).collect();
+    known.sort();
+    assert_eq!(kept, known);
+
+    let musts = assertions("annotations/annotationMusts.test");
+    for (file, expected) in &ANSWERS {
+        let answer = read(dir.join("answers").join(file));
+        let json = llm::unfence(&answer);
+        let replies: Value = serde_json::from_str(json).unwrap();
+        for reply in replies.as_array().unwrap() {
+            assert_eq!(
+                failing(&musts, "must", reply),
+                Vec::<String>::new(),
+                "{file}: {}",
+                reply["id"]
+            );
+        }
+        let imported = import(json).unwrap().annotations;
+        let mangled = imported
+            .iter()
+            .filter(|reply| reply.comment().is_some_and(llm::mangled))
+            .count();
+        let mut annotations = questions.clone();
+        let merged = merge(&mut annotations, imported);
+        assert_eq!(
+            (merged.added, merged.refused, merged.empty, mangled),
+            (
+                expected.added,
+                expected.refused,
+                expected.empty,
+                expected.mangled
+            ),
+            "{file}: new, refused, blank and mangled"
+        );
+        // The questions are as they were, and each reply asked for is under
+        // the thread it was asked for.
+        for question in &questions {
+            let now = annotations.iter().find(|a| a.id == question.id);
+            assert_eq!(now, Some(question), "{file}");
+        }
+        for reply in &annotations[questions.len()..] {
+            assert_eq!(
+                asked.get(reply.id.as_str()).copied(),
+                reply.replies_to(),
+                "{file}: {}",
+                reply.id
+            );
+        }
+    }
 }
 
 #[test]

@@ -186,8 +186,9 @@ Decided:
 
 Not done, to come once tried with real models:
 
-- answers from a large chat model and a small local one, kept as
-  fixtures; the tests use answers written by hand;
+- answers from a small local model, kept as fixtures: `tests/llm` holds
+  questions on the sample, their export, and one answer so far, Claude
+  Haiku 4.5's, which a test imports;
 - a JSON Schema beside the export, for engines that enforce one;
 - cuts for small models, by section or by thread;
 - replies only under ids an export minted: the guard refuses what would
