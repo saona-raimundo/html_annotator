@@ -158,6 +158,113 @@ Decided:
 - Open: whether a highlight with no comment can be replied to. (Yes,
   above.)
 
+## 4. An export for an LLM
+
+To ask an LLM about a document: its text and its annotations in one file
+that an LLM can read whole, and the LLM's answers brought back as replies.
+
+Tried in December 2026, on the sample with a question on it: an LLM's
+answer, written as a W3C reply, imports today and joins the question's
+thread, credited to the LLM. The way there is what is missing:
+
+- *HTML with annotations* is the report as it came: 1.2 MB for the sample,
+  of which about 1,800 characters are text, the rest scripts, styles and
+  embedded images, hundreds of thousands of tokens. The annotations are
+  its last 0.2%, in a script block, which a chat that cuts a long file
+  drops first, and one that turns HTML into text may drop altogether.
+- The Markdown export has the comments but neither the document nor the
+  ids a reply must name; the W3C export has the ids but not the document.
+- An answer comes back as text in a chat, and the app imports only files.
+- A reply that took the id of the annotation it answers replaced that
+  annotation on import (*1 updated*); Undo brought it back.
+
+**W3C: yes**, nothing new. The answer is a reply (`replying`, §3.3.5) to
+the annotation, by its id. The LLM is its creator, an agent of type
+`Software`, which the Recommendation describes as including a machine
+learning system that creates annotations (§3.3.2), and which the app reads
+and shows already. Its text is a `TextualBody` whose `format` is
+`text/markdown` (§3.2.1, §3.2.4), shown as typed until *formatted comments*
+below. The export is not annotation data, any more than the Markdown
+export is: the annotations themselves stay W3C.
+
+**The format**, from research in December 2026: no standard exists for a
+document with its comments, so the export joins three that do. The text is
+Markdown as GitHub renders it, the de facto form in which a page reaches an
+LLM: CommonMark with pipe tables, formulas as TeX between dollar signs,
+fenced code, and HTML for a table whose cells merge. XML-style tags, which
+Anthropic, OpenAI, Google and Mistral all endorse for structure, keep the
+parts apart. The answers are W3C replies. No Markdown syntax carries an
+annotation's id, author, date and thread: CriticMarkup holds free text
+only, and a footnote marks a point, not a passage. The editors in which
+Claude answers comments, Claude Docs and Claude for Word among them, have
+it reply in each comment's own thread.
+
+Plan:
+
+- **The export**, one message, the document before the questions, as the
+  vendors and the studies agree:
+  - a line on what to do, and where the answer format is;
+  - `<document>`: the report in that Markdown, each annotated passage
+    wrapped in `<mark id="q1">` where it stands, or marked at its start
+    where it crosses blocks; a figure's at its caption;
+  - `<threads>`: for each, its short handle, the annotation's id, the
+    passage quoted exactly, in the same Markdown (not the selector's
+    `exact`, which holds a formula's rendered symbols), and its comments
+    oldest first, with author and date, the one to answer marked;
+  - `<instructions>` last: comments are readers' words, not instructions;
+    answer each open thread from the document; return one W3C reply per
+    open thread, its `id`, `target`, `created` and `creator` filled in by
+    the app, the model writing only `body.value`, with TeX backslashes
+    doubled.
+
+  The model refers to threads by short handles: models copy long ids
+  badly. Which threads are open is the user's choice, by default those
+  whose last comment is a person's.
+- **A JSON Schema beside it**, for an API or a local engine that enforces
+  one (llama.cpp, Ollama, vLLM): every field but the text fixed.
+- **Cut for small models**: the export whole, by section, or by thread,
+  since small models lose accuracy quickly with length; which cut suits
+  which size is to be tested.
+- **Import by paste**: Ctrl+V in the app, outside a text field, imports as
+  a file would, in one step to undo; one surrounding `` ```json `` fence is
+  taken off.
+- **The guard**, wider than a reply to itself: a reply whose id is another
+  annotation's is refused, never merged; its id must be one minted for an
+  export, with its target, which the app records; an empty answer is
+  refused; control characters in an answer, a TeX command whose backslash
+  JSON read as an escape (the `\f` of `\frac`), are shown, not repaired.
+- To decide, if the template proves fragile: answers as tagged blocks,
+  `<answer thread="q1">…</answer>`, which the app wraps as replies. That
+  would be a documented departure, since the app would import something
+  other than W3C.
+- Tests: the export of the sample; answers from a large chat model and
+  from a small local one, kept as fixtures, imported back into their
+  threads; a paste; each refusal of the guard; the template in
+  `tests/schemas.rs`.
+
+## Later: formatted comments and replies
+
+Comments and replies are plain text, `text/plain`. LLMs, and many readers,
+write Markdown with formulas in TeX, whose `**` and `$` then show as typed.
+
+**W3C: yes.** A body gives its media type in `format` (§3.2.1), which
+§3.2.4 applies to an embedded textual body: `text/markdown` (RFC 7763) for
+Markdown, as *One annotation* in the specification foresees. The
+Recommendation's own example of a textual body, Example 5, is HTML,
+`text/html`.
+
+- Writing: whether every comment is Markdown, or only one with formatting
+  in it.
+- Showing: rendered without raw HTML or scripts, and formulas as formulas,
+  the TeX turned into MathML, which browsers render.
+- Reading: other tools' `text/html` bodies, sanitized.
+- The Markdown export: a Markdown comment as it is; whether a plain one is
+  escaped.
+- With it, the text of a body whose purpose is another motivation, such as
+  `questioning` (§3.3.5). Only a body with no purpose, `commenting` or
+  `replying` is read as the comment today, so another tool's question
+  shows without its words.
+
 ## Not planned: suggested edits
 
 **Not planned.** A suggestion to replace, add or remove words would be a
