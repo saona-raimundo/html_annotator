@@ -7,7 +7,8 @@
 //! other files given with it are its folder, so that a figure picked beside
 //! its report shows; several documents are asked between, as a folder's are.
 //! Annotation files are added to the document they came with, or, alone, to
-//! the one open.
+//! the one open. So is text pasted outside the app's fields: a model's answer
+//! to the export for an LLM, which comes as text rather than a file.
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -15,7 +16,8 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
-    DataTransfer, DragEvent, File, FileSystemDirectoryEntry, FileSystemEntry, FileSystemFileEntry,
+    ClipboardEvent, DataTransfer, DragEvent, File, FileSystemDirectoryEntry, FileSystemEntry,
+    FileSystemFileEntry,
 };
 
 use super::Ui;
@@ -100,6 +102,30 @@ impl Ui {
 
     /// Take a drop on the app or on the document, if it carries files: a
     /// folder, read whole, or files.
+    /// Text pasted outside the app's fields and the document's: annotations
+    /// for the document open, one step to undo.
+    pub(super) fn paste(&self, ev: &ClipboardEvent) {
+        if super::history::in_text_field(ev.target()) {
+            return;
+        }
+        let Some(text) = ev
+            .clipboard_data()
+            .and_then(|data| data.get_data("text/plain").ok())
+            .filter(|text| !text.trim().is_empty())
+        else {
+            return;
+        };
+        ev.prevent_default();
+        if self.reading.with_untracked(Option::is_none) {
+            self.notice.set(Some(
+                "Open the document the pasted annotations are about first.".to_string(),
+            ));
+            return;
+        }
+        let ui = *self;
+        self.record("the pasted annotations", || ui.pasted(&text));
+    }
+
     pub(super) fn dropped(&self, ev: &DragEvent) {
         let Some(transfer) = ev.data_transfer().filter(carries_files) else {
             return;

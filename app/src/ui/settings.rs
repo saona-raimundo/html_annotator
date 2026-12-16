@@ -1,5 +1,6 @@
 //! Who is annotating, and how the app treats documents: whether their
-//! scripts run, and whether this browser keeps their annotations.
+//! scripts run, whether this browser keeps their annotations, and what the
+//! export for an LLM asks of the model.
 //!
 //! Two menus in the bar, apart because they answer two questions: the
 //! person is who you are, a name and an identifier that become each
@@ -9,7 +10,7 @@
 //! nowhere else. Every read and write may fail (private windows, storage
 //! turned off), and failing only means the settings are not remembered.
 
-use html_annotator::{Agent, Colour};
+use html_annotator::{Agent, Colour, llm};
 use leptos::prelude::*;
 
 use super::{Ui, colours, icons};
@@ -20,6 +21,7 @@ const ID: &str = "html-annotator/id";
 const SCRIPTS: &str = "html-annotator/run-scripts";
 const AUTOSAVE: &str = "html-annotator/autosave";
 const COLOUR: &str = "html-annotator/colour";
+const INSTRUCTIONS: &str = "html-annotator/llm-instructions";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
@@ -39,6 +41,9 @@ pub struct Settings {
     pub autosave: bool,
     /// Your colour, which your annotations are made in: yellow at first.
     pub colour: Colour,
+    /// What the export for an LLM asks of the model, in the reader's words
+    /// and language. Empty for the default, in English.
+    pub llm_instructions: String,
 }
 
 impl Settings {
@@ -52,6 +57,7 @@ impl Settings {
             colour: read(COLOUR)
                 .and_then(|class| Colour::from_class(&class))
                 .unwrap_or_default(),
+            llm_instructions: read(INSTRUCTIONS).unwrap_or_default(),
         };
         if settings.uuid.is_empty() {
             settings.uuid = super::uuid();
@@ -66,6 +72,28 @@ impl Settings {
         write(SCRIPTS, if self.run_scripts { "true" } else { "false" });
         write(AUTOSAVE, if self.autosave { "true" } else { "false" });
         write(COLOUR, &self.colour.class());
+        // The default is not kept, so that a better one reaches those who
+        // never changed it.
+        if self.own_instructions() {
+            write(INSTRUCTIONS, &self.llm_instructions);
+        } else {
+            remove(INSTRUCTIONS);
+        }
+    }
+
+    /// The instructions the export for an LLM ends with: the reader's, or
+    /// the default.
+    pub fn instructions(&self) -> &str {
+        if self.own_instructions() {
+            &self.llm_instructions
+        } else {
+            llm::INSTRUCTIONS
+        }
+    }
+
+    fn own_instructions(&self) -> bool {
+        let own = self.llm_instructions.trim();
+        !own.is_empty() && own != llm::INSTRUCTIONS
     }
 
     /// The `creator` of what is annotated now, or `None` without a name.
@@ -204,7 +232,8 @@ pub fn IdentityMenu() -> impl IntoView {
 }
 
 /// How the app treats documents, behind a gear: whether their scripts run,
-/// and whether this browser keeps their annotations.
+/// whether this browser keeps their annotations, and the instructions of the
+/// export for an LLM.
 #[component]
 pub fn SettingsMenu() -> impl IntoView {
     let ui = expect_context::<Ui>();
@@ -246,6 +275,29 @@ pub fn SettingsMenu() -> impl IntoView {
                     "Kept for each document, in this browser only. Export to keep or share them."
                 </p>
                 <button on:click=move |_| ui.forget()>"Forget this document's annotations"</button>
+                <label>
+                    "Instructions for an LLM"
+                    <textarea
+                        name="llm-instructions"
+                        rows="8"
+                        spellcheck="true"
+                        prop:value=move || ui.settings.with(|s| s.instructions().to_string())
+                        on:change=move |ev| {
+                            let value = event_target_value(&ev);
+                            update(ui, move |s| s.llm_instructions = value.clone());
+                        }
+                    ></textarea>
+                </label>
+                <p class="hint">
+                    "What the export for an LLM asks of the model, in your words and your language. "
+                    "The document, its threads and the replies to fill in go around them as they are."
+                </p>
+                <button
+                    disabled=move || ui.settings.with(|s| !s.own_instructions())
+                    on:click=move |_| update(ui, |s| s.llm_instructions.clear())
+                >
+                    "Restore the default instructions"
+                </button>
             </div>
         </details>
     }

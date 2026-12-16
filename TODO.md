@@ -160,6 +160,44 @@ Decided:
 
 ## 4. An export for an LLM
 
+**Done**, as planned below (see the Changelog and the specification's
+*Export for an LLM*). What was settled on the way:
+
+- What to do comes last, after the document and the threads, with no line
+  before the document: the vendors advise the question after a long input.
+  It is in English, and the reader may rewrite it in the settings behind
+  the gear, in any language; only it, since the import depends on the
+  rest.
+- The model copies no id: each reply to fill in has its id, target, date
+  and creator written, and the model writes its `value` alone. Handles,
+  `q1`, tie a mark to its thread.
+- A comment on an image is marked before the image, not at its caption.
+- A thread awaits a reply when its last comment is not a model's; the
+  reader does not choose which yet.
+- The answer is read from its first fenced code block, whatever its
+  language, or whole when it has none.
+- The guard refuses a reply under the id of an annotation that is no
+  reply, or of a reply to another annotation, and a reply to itself; it
+  leaves out a blank reply; it points out control characters, and does not
+  repair them.
+- The Markdown is escaped as little as it needs: a `$`, a `|` in a pipe
+  table's cell, a block's marker at the start of a line, and a `<` that
+  would begin one of the export's tags.
+
+Not done, to come once tried with real models:
+
+- answers from a large chat model and a small local one, kept as
+  fixtures; the tests use answers written by hand;
+- a JSON Schema beside the export, for engines that enforce one;
+- cuts for small models, by section or by thread;
+- replies only under ids an export minted: the guard refuses what would
+  replace an annotation, the harm seen, but takes a reply under an id of
+  the model's own;
+- the model's name, *LLM* for every model;
+- the reader's choice of the threads to answer;
+- answers as tagged blocks, `<answer thread="q1">`, if the template proves
+  fragile.
+
 To ask an LLM about a document: its text and its annotations in one file
 that an LLM can read whole, and the LLM's answers brought back as replies.
 

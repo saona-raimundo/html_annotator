@@ -241,6 +241,7 @@ mod tests {
     fn each_falls_under_its_nearest_heading() {
         let projection = Projection::new("One\nfirst words\nTwo\nsecond words");
         let outline = Outline {
+            blocks: Vec::new(),
             headings: vec![
                 Heading {
                     span: Span::new(0, 3),
@@ -356,6 +357,7 @@ mod tests {
     fn a_note_on_the_whole_document_comes_first_under_no_heading() {
         let projection = Projection::new("Setup\nLet the alphabet be finite.");
         let outline = Outline {
+            blocks: Vec::new(),
             headings: vec![Heading {
                 span: Span::new(0, 5),
                 level: 2,

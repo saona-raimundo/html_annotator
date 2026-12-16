@@ -226,7 +226,7 @@ fn quoted(escaped: &str) -> String {
 }
 
 /// Backslash a line-leading block marker only.
-fn escape_block(text: &str) -> String {
+pub(crate) fn escape_block(text: &str) -> String {
     escape_leading(text, &['#', '>', '-', '+', '*', '=', '`', '~', '_'])
 }
 
@@ -268,6 +268,7 @@ mod tests {
             "3. Convergence\nUnder assumption A2, the value converges at rate O(1/n). This follows.\nNotes\nPlain words here.",
         );
         let outline = Outline {
+            blocks: Vec::new(),
             headings: vec![
                 Heading {
                     span: Span::new(0, 14),
@@ -488,6 +489,7 @@ mod tests {
     fn quoted_text_is_escaped_and_tex_is_not() {
         let projection = Projection::new("see [1](r) and *x* for $5 a_b");
         let outline = Outline {
+            blocks: Vec::new(),
             headings: vec![],
             formulas: vec![Formula {
                 span: Span::new(26, 29),

@@ -107,6 +107,83 @@ impl Drop for Fixture {
     }
 }
 
+// ---------------------------------------------------------------- blocks
+
+/// The document part of the export for an LLM of `page`, unannotated: what
+/// the blocks it was read with make of it.
+fn markdown(page: &Page) -> String {
+    let export = html_annotator::llm::render(
+        &[],
+        &page.projection,
+        &page.outline(),
+        "",
+        "",
+        "2026-12-16T00:00:00Z",
+        String::new,
+    );
+    let start = export.text.find("<document>\n").unwrap() + "<document>\n".len();
+    let end = export.text.find("\n</document>").unwrap();
+    export.text[start..end].to_string()
+}
+
+#[wasm_bindgen_test]
+fn the_blocks_of_a_document_are_read_for_its_markdown() {
+    let document = parse(
+        "<h1>Title</h1>\n<p>One<br>two <img alt=\"A plot\" src=\"data:image/png;base64,AAAA\"> \
+         <img alt=\"B\" src=\"b.svg\"></p>\
+         <ul><li>a</li><li>b<ol start=\"3\"><li>c</li></ol></li></ul>\
+         <pre class=\"sourceCode python code-with-copy\"><code class=\"sourceCode python\">x = 1\n</code></pre>\
+         <pre><code class=\"language-r\">y &lt;- 2</code></pre>\
+         <blockquote><p>Quoted</p></blockquote><hr>\
+         <table><caption>Sizes</caption><thead><tr><th>A</th><th>B</th></tr></thead>\
+         <tbody><tr><td>1</td><td>2</td></tr></tbody></table>\
+         <table><tr><td colspan=\"2\">wide</td></tr></table>\
+         <table><tr><td colspan=\"0\">one</td><td>two</td></tr></table>\
+         <table><tr><td rowspan=\"0\">down</td><td>a</td></tr><tr><td>b</td></tr></table>\
+         <figure><p><img alt=\"Fig\"></p><figcaption>Figure 1: A figure.</figcaption></figure>\
+         <div>Loose <span>inline</span> text</div><div>apart</div>",
+    );
+    let page = Page::read(&document).unwrap();
+    assert_eq!(
+        markdown(&page),
+        "# Title\n\n\
+         One\ntwo ![A plot]() ![B](b.svg)\n\n\
+         - a\n- b\n  3. c\n\n\
+         ```python\nx = 1\n```\n\n\
+         ```r\ny <- 2\n```\n\n\
+         > Quoted\n\n\
+         ---\n\n\
+         Sizes\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n\
+         <table>\n<tr><td colspan=\"2\">wide</td></tr>\n</table>\n\n\
+         |  |  |\n| --- | --- |\n| one | two |\n\n\
+         <table>\n<tr><td rowspan=\"0\">down</td><td>a</td></tr>\n<tr><td>b</td></tr>\n</table>\n\n\
+         ![Fig]()\n\n\
+         Figure 1: A figure.\n\n\
+         Loose inline text\n\n\
+         apart"
+    );
+}
+
+#[wasm_bindgen_test]
+fn the_quarto_sample_reads_as_markdown() {
+    let page = Page::read(&parse_document(QUARTO)).unwrap();
+    let markdown = markdown(&page);
+    for expected in [
+        "# Convergence of a toy estimator\n",
+        "\n## 3. Convergence\n\nUnder assumption A2, the value converges at rate $O(1/n)$. This follows",
+        "\n$$\\operatorname{Var}\\big(\\hat{p}_n(a)\\big) = \\frac{p(a)\\,(1 - p(a))}{n}.$$\n",
+        "\n| Symbol | Meaning |\n| --- | --- |\n| $n$ | sample size |\n| $k$ | alphabet size |\n",
+        "\n```python\ndef frequency(xs, a):\n    return sum(x == a for x in xs) / len(xs)\n```\n",
+        "\n![A log-log plot of error against sample size: ten points falling along a dashed line of slope minus one.]()\n",
+        "\nFigure 1: Mean squared error of the empirical frequency",
+    ] {
+        assert!(
+            markdown.contains(expected),
+            "{expected:?} not in\n{markdown}"
+        );
+    }
+}
+
 // ----------------------------------------------------------------- projection
 
 #[wasm_bindgen_test]

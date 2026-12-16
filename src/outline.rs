@@ -1,19 +1,24 @@
-//! Where a document's headings and formulas lie in its projection.
+//! Where a document's headings, formulas and blocks lie in its projection.
 //!
 //! The app reads these from the DOM alongside the projection. They are what
 //! the text alone cannot say: which heading an annotation falls under, for
-//! the sidebar and the Markdown export, and what TeX a quoted formula was
-//! written as, for the export to show instead of its rendered tokens.
+//! the sidebar and the Markdown export; what TeX a quoted formula was
+//! written as, for the export to show instead of its rendered tokens; and
+//! where paragraphs, lists, tables and code begin and end, for the export
+//! for an LLM to write the whole document as Markdown.
 
 use crate::mathml::{self, Node};
 use crate::projection::{Projection, Span, fold};
 
-/// The headings and formulas of a document, in document order.
+/// The headings, formulas and blocks of a document, in document order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Outline {
     pub headings: Vec<Heading>,
     /// Non-empty and non-overlapping, as `Span::widen_over` requires.
     pub formulas: Vec<Formula>,
+    /// Its paragraphs, lists, tables and the like, each before the blocks
+    /// it holds, and the images and line breaks among their text.
+    pub blocks: Vec<Block>,
 }
 
 /// An `<h1>` to `<h6>`.
@@ -38,6 +43,69 @@ pub struct Formula {
     /// The MathML whose text the projection holds, if the formula has some:
     /// what lets part of it be quoted, and written as TeX.
     pub mathml: Option<Node>,
+}
+
+/// An element the export for an LLM writes as Markdown: a block, or an
+/// image or a line break among a block's text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Block {
+    /// Where its text lies in the projection: empty for an image, a rule or
+    /// a line break, where it stands.
+    pub span: Span,
+    /// How many blocks hold it. With the order of `Outline::blocks`, which
+    /// puts each block before those it holds, this says which holds which.
+    pub depth: usize,
+    pub kind: BlockKind,
+}
+
+/// What a block is, as Markdown sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BlockKind {
+    /// A block that says nothing more than that it stands apart from the
+    /// text around it: a paragraph, a division, a section, a caption.
+    Division,
+    /// `<h1>` to `<h6>`.
+    Heading(u8),
+    /// `<ul>`, or `<ol>`, numbered from `start`.
+    List {
+        ordered: bool,
+        start: u32,
+    },
+    /// `<li>`.
+    Item,
+    /// `<blockquote>`.
+    Quote,
+    /// `<pre>`, in the language its classes name, if they name one.
+    Code {
+        language: Option<String>,
+    },
+    Table,
+    /// `<tr>`.
+    Row,
+    /// `<td>`, or `<th>` for a header; spanning more than one column or
+    /// row when cells are merged.
+    Cell {
+        header: bool,
+        columns: u32,
+        rows: u32,
+    },
+    /// `<hr>`.
+    Rule,
+    /// `<br>`, a line break among a block's text.
+    Break,
+    /// `<img>`, among a block's text: its alternative text, and the address
+    /// of the image unless that is the image itself, a `data:` URL.
+    Image {
+        alt: String,
+        source: Option<String>,
+    },
+}
+
+impl BlockKind {
+    /// Whether it stands among a block's text rather than apart from it.
+    pub fn is_inline(&self) -> bool {
+        matches!(self, BlockKind::Break | BlockKind::Image { .. })
+    }
 }
 
 /// How a formula in a stretch of text is written out.
@@ -107,26 +175,15 @@ impl Outline {
 
         for formula in self.formulas.iter().filter(|f| f.span.overlaps(span)) {
             let whole = span.start <= formula.span.start && formula.span.end <= span.end;
-            let made = |part: Span| {
-                formula
-                    .mathml
-                    .as_ref()
-                    .map(|mathml| mathml::tex(mathml, projection, part))
-            };
+            let covered = Span::new(
+                span.start.max(formula.span.start),
+                span.end.min(formula.span.end),
+            );
             let tex = match math {
                 Math::Rendered => None,
-                Math::Tex if whole => formula
-                    .tex
-                    .as_deref()
-                    .map(flatten_tex)
-                    .or_else(|| made(formula.span)),
-                Math::Tex => made(span),
+                Math::Tex => formula.tex(projection, covered),
             };
-            if let Some(tex) = tex.filter(|tex| !tex.is_empty()) {
-                let covered = Span::new(
-                    span.start.max(formula.span.start),
-                    span.end.min(formula.span.end),
-                );
+            if let Some(tex) = tex {
                 prose.push_str(take(at, covered.start));
                 push_prose(&mut pieces, &mut prose);
                 pieces.push(Piece::Tex {
@@ -164,6 +221,28 @@ impl Outline {
                 Piece::Tex { tex, display: true } => format!("$${tex}$$"),
             })
             .collect()
+    }
+}
+
+impl Formula {
+    /// The part `covered` of it as TeX, on one line: the page's own TeX
+    /// when that is all of it and the page carries some, else TeX made from
+    /// its MathML. `None` when it has neither.
+    pub fn tex(&self, projection: &Projection, covered: Span) -> Option<String> {
+        let made = |part: Span| {
+            self.mathml
+                .as_ref()
+                .map(|mathml| mathml::tex(mathml, projection, part))
+        };
+        let tex = if covered.start <= self.span.start && self.span.end <= covered.end {
+            self.tex
+                .as_deref()
+                .map(flatten_tex)
+                .or_else(|| made(self.span))
+        } else {
+            made(covered)
+        };
+        tex.filter(|tex| !tex.is_empty())
     }
 }
 
@@ -215,6 +294,7 @@ mod tests {
     fn sample() -> (Projection, Outline) {
         let projection = Projection::new("Intro\nLet \u{1D49C} be finite.\n Rate O(1/n)  holds.");
         let outline = Outline {
+            blocks: Vec::new(),
             headings: vec![Heading {
                 span: Span::new(0, 5),
                 level: 2,
@@ -242,6 +322,7 @@ mod tests {
     #[test]
     fn the_nearest_heading_is_the_last_one_starting_at_or_before() {
         let outline = Outline {
+            blocks: Vec::new(),
             headings: vec![
                 Heading {
                     span: Span::new(0, 5),
@@ -334,6 +415,7 @@ mod tests {
             ],
         };
         let outline = Outline {
+            blocks: Vec::new(),
             headings: vec![],
             formulas: vec![Formula {
                 span: Span::new(5, 11),

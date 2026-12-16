@@ -45,6 +45,11 @@ server and no account, and once opened works offline too.
   Annotations (`.jsonld`); as Markdown, with formulas as TeX, to download
   or copy; or the HTML with its annotations inside, one file to send that
   opens with them.
+- **Ask an LLM** about the document: *For an LLM*, behind the download
+  icon, writes the document, with the passages commented on marked in it,
+  the comments, and a reply to fill in for each question, as one text to
+  give a chat model. Paste its answer into the app, and the replies join
+  their threads, credited to the model.
 - **Add someone's annotations** by opening their `.jsonld` file with the
   document, or into the document already open. They are merged with yours,
   and whatever could not be read is reported.
@@ -58,7 +63,9 @@ server and no account, and once opened works offline too.
   author of your annotations; your colour, which they are made in; and if
   you like an identifier such as an ORCID iD.
 - **Settings**, behind the gear: whether the document's own scripts may
-  run, and whether this browser keeps your annotations between visits.
+  run, whether this browser keeps your annotations between visits, and
+  what the export for an LLM asks of the model, in your words and your
+  language.
 
 ## What comes out
 
@@ -84,6 +91,41 @@ comes before and after it, and by its position in the document's text.
 [The specification](Specification%20and%20plan.md#one-annotation) shows a
 whole one. A colour besides yellow is written as the Recommendation's
 styles: a stylesheet of the annotation's own, and a class on its target.
+
+The export for an LLM is the document in the same Markdown, each passage
+commented on marked where it stands, then the threads, then what to do,
+which ends with the replies to fill in, as W3C annotations:
+
+````markdown
+<document title="Convergence of a toy estimator">
+…
+Under assumption A2, <mark id="q1">the value converges at rate</mark> $O(1/n)$.
+…
+</document>
+
+<threads>
+<thread id="q1" annotation="urn:uuid:5bcfec6c-…" open="true">
+<quote>the value converges at rate</quote>
+<comment author="Ana" date="2026-12-16">Why $O(1/n)$ and not $O(1/\sqrt{n})$?</comment>
+</thread>
+</threads>
+
+<instructions>
+Readers left comments on the document above; the threads after it hold them. …
+
+```json
+[
+  {
+    …
+    "motivation": "replying",
+    "creator": {"type": "Software", "name": "LLM"},
+    "target": "urn:uuid:5bcfec6c-…",
+    "body": {"type": "TextualBody", "purpose": "replying", "format": "text/markdown", "value": ""}
+  }
+]
+```
+</instructions>
+````
 
 ## When the document changes
 

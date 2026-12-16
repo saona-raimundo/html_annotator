@@ -24,7 +24,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use html_annotator::mathml::{self, ATTRIBUTES};
-use html_annotator::{Colour, Heading, Outline, Projection, Region, Span, colour, coverage_with};
+use html_annotator::{
+    Block, BlockKind, Colour, Heading, Outline, Projection, Region, Span, colour, coverage_with,
+};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use web_sys::{Document, Element, Event, EventTarget, Node, Range, Text, Window};
@@ -44,7 +46,7 @@ pub struct Page {
     pieces: Vec<Piece>,
     /// Every outermost formula with projected text, in document order.
     formulas: Vec<Formula>,
-    /// The headings and formulas as the core reads them.
+    /// The headings, formulas and blocks as the core reads them.
     outline: Outline,
 }
 
@@ -172,6 +174,7 @@ impl Page {
         reader.read(&body);
         let outline = Outline {
             headings: reader.headings,
+            blocks: reader.blocks,
             formulas: reader
                 .formulas
                 .iter()
@@ -191,8 +194,9 @@ impl Page {
         })
     }
 
-    /// The headings and formulas, as the core needs them to group
-    /// annotations, to quote formulas and to write them as TeX.
+    /// The headings, formulas and blocks, as the core needs them to group
+    /// annotations, to quote formulas and to write them as TeX, and to write
+    /// the whole document as Markdown.
     pub fn outline(&self) -> Outline {
         self.outline.clone()
     }
@@ -476,6 +480,8 @@ enum Step {
     LeaveFormula(Element, Notation, usize, usize),
     /// Leaving the heading at this index of `Reader::headings`.
     LeaveHeading(usize),
+    /// Leaving the block at this index of `Reader::blocks`.
+    LeaveBlock(usize),
     /// Leaving the MathML element at this index of `Reader::parts`.
     LeavePart(usize),
 }
@@ -487,6 +493,10 @@ struct Reader {
     pieces: Vec<Piece>,
     formulas: Vec<Formula>,
     headings: Vec<Heading>,
+    /// Paragraphs, lists, tables and the like, each before those it holds.
+    blocks: Vec<Block>,
+    /// How many blocks the walk is inside.
+    within: usize,
     /// The MathML elements of the formula being read, in document order.
     parts: Vec<Part>,
     /// How many of them the walk is inside.
@@ -525,6 +535,11 @@ impl Reader {
                     self.headings[i].span.end = self.len;
                     continue;
                 }
+                Step::LeaveBlock(i) => {
+                    self.blocks[i].span.end = self.len;
+                    self.within -= 1;
+                    continue;
+                }
                 Step::LeavePart(i) => {
                     self.parts[i].span.end = self.len;
                     self.depth -= 1;
@@ -560,6 +575,22 @@ impl Reader {
                         });
                         self.depth += 1;
                         steps.push(Step::LeavePart(self.parts.len() - 1));
+                    }
+                    // A block of the document, for its Markdown. Not one
+                    // inside a formula, which is written whole, nor past a
+                    // depth no document reaches: what lies deeper is read as
+                    // the text of the block above it.
+                    if !in_formula
+                        && self.within < DEEPEST
+                        && let Some(kind) = block_kind(element)
+                    {
+                        self.blocks.push(Block {
+                            span: Span::new(self.len, self.len),
+                            depth: self.within,
+                            kind,
+                        });
+                        self.within += 1;
+                        steps.push(Step::LeaveBlock(self.blocks.len() - 1));
                     }
                     match element.local_name().as_str() {
                         "script" | "style" | "noscript" | "template" => {}
@@ -605,6 +636,125 @@ impl Reader {
         });
         self.len += len;
     }
+}
+
+/// What `element` is as a block of Markdown, if it is one: HTML's blocks,
+/// and the images and line breaks among their text.
+fn block_kind(element: &Element) -> Option<BlockKind> {
+    if element.namespace_uri().as_deref() != Some(XHTML) {
+        return None;
+    }
+    let number = |name: &str| {
+        element
+            .get_attribute(name)
+            .and_then(|value| value.trim().parse::<u32>().ok())
+    };
+    // The property, not the attribute: it is the cell's span by the rules of
+    // HTML, and read as a property it needs no class of this realm.
+    let span = |name: &str| {
+        js_sys::Reflect::get(element, &JsValue::from_str(name))
+            .ok()
+            .and_then(|value| value.as_f64())
+            .map_or(1, |n| n as u32)
+    };
+    Some(match element.local_name().as_str() {
+        name @ ("h1" | "h2" | "h3" | "h4" | "h5" | "h6") => {
+            BlockKind::Heading(name.as_bytes()[1] - b'0')
+        }
+        "ul" | "menu" | "dir" => BlockKind::List {
+            ordered: false,
+            start: 1,
+        },
+        "ol" => BlockKind::List {
+            ordered: true,
+            start: number("start").unwrap_or(1),
+        },
+        "li" => BlockKind::Item,
+        "blockquote" => BlockKind::Quote,
+        "pre" | "listing" | "xmp" => BlockKind::Code {
+            language: language(element),
+        },
+        "table" => BlockKind::Table,
+        "tr" => BlockKind::Row,
+        // As the table reads them: a span of no columns is one, of no rows
+        // the rest of its part.
+        name @ ("td" | "th") => BlockKind::Cell {
+            header: name == "th",
+            columns: span("colSpan"),
+            rows: span("rowSpan"),
+        },
+        "hr" => BlockKind::Rule,
+        "br" => BlockKind::Break,
+        "img" => BlockKind::Image {
+            alt: element.get_attribute("alt").unwrap_or_default(),
+            // An image embedded as a `data:` URL is the image itself,
+            // which no model reads as text.
+            source: element.get_attribute("src").filter(|source| {
+                !source
+                    .trim_start()
+                    .get(..5)
+                    .is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"))
+            }),
+        },
+        "address" | "article" | "aside" | "caption" | "center" | "dd" | "details" | "dialog"
+        | "div" | "dl" | "dt" | "fieldset" | "figcaption" | "figure" | "footer" | "form"
+        | "header" | "hgroup" | "legend" | "main" | "nav" | "p" | "search" | "section"
+        | "summary" | "tbody" | "tfoot" | "thead" => BlockKind::Division,
+        _ => return None,
+    })
+}
+
+/// The language of the code in `pre`, as its classes or its `<code>`'s
+/// name it: `language-python`, `lang-r`, or Pandoc's `sourceCode python`.
+fn language(pre: &Element) -> Option<String> {
+    let mut classes: Vec<String> = pre
+        .class_name()
+        .split_whitespace()
+        .map(String::from)
+        .collect();
+    if let Some(code) = pre
+        .first_element_child()
+        .filter(|child| child.local_name() == "code")
+    {
+        classes.extend(code.class_name().split_whitespace().map(String::from));
+    }
+    let named = classes.iter().find_map(|class| {
+        class
+            .strip_prefix("language-")
+            .or_else(|| class.strip_prefix("lang-"))
+    });
+    // Pandoc's other classes, which name no language.
+    const NOT_LANGUAGES: [&str; 8] = [
+        "sourceCode",
+        "code-with-copy",
+        "numberSource",
+        "number-lines",
+        "cell-code",
+        "code-annotation-code",
+        "code-overflow-wrap",
+        "code-overflow-scroll",
+    ];
+    let pandoc = || {
+        classes
+            .iter()
+            .any(|class| class == "sourceCode")
+            .then(|| {
+                classes
+                    .iter()
+                    .find(|class| !NOT_LANGUAGES.contains(&class.as_str()))
+                    .map(String::as_str)
+            })
+            .flatten()
+    };
+    named
+        .or_else(pandoc)
+        .filter(|language| {
+            !language.is_empty()
+                && language
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || "+-_.#".contains(c))
+        })
+        .map(str::to_string)
 }
 
 /// Push `parent`'s children so that they pop in document order.

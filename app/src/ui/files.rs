@@ -1,5 +1,6 @@
 //! Annotations in and out: the W3C export (F5), the Markdown export (F6),
-//! import and merge (F7), and the copy kept in this browser.
+//! import and merge (F7), the export for an LLM and its answer pasted back,
+//! and the copy kept in this browser.
 //!
 //! Both exports list the annotations in reading order, as the sidebar does,
 //! so that a diff between two exports of the same document follows the
@@ -7,7 +8,7 @@
 //! of the document's bytes; it never replaces an explicit export, which is
 //! what a reader keeps and sends.
 
-use html_annotator::{Annotation, Merged, collection, embed, export, import, markdown, merge};
+use html_annotator::{Annotation, Merged, collection, embed, export, import, llm, markdown, merge};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use wasm_bindgen::{JsCast, JsValue};
@@ -116,6 +117,65 @@ impl Ui {
         });
     }
 
+    /// The export for an LLM: the document as Markdown, the commented
+    /// passages marked, their threads, and the reader's instructions ending
+    /// with the replies to fill in, each with an id minted here.
+    pub fn llm(&self) -> Option<llm::Export> {
+        let reading = self.reading.get_untracked()?;
+        let instructions = self
+            .settings
+            .with_untracked(|s| s.instructions().to_string());
+        let title = self.label();
+        let exported = now();
+        Some(self.annotations.with_untracked(|annotations| {
+            let placed = self.placed(annotations, &reading);
+            llm::render(
+                &placed,
+                &reading.projection,
+                &reading.outline,
+                &title,
+                &instructions,
+                &exported,
+                uuid,
+            )
+        }))
+    }
+
+    pub fn download_llm(&self) {
+        if let Some(export) = self.llm() {
+            download(
+                &self.file_name("llm.md"),
+                "text/markdown;charset=utf-8",
+                &export.text,
+            );
+            self.notice.set(Some(llm_notice(&export, "saved")));
+        }
+    }
+
+    pub fn copy_llm(&self) {
+        let Some(export) = self.llm() else {
+            return;
+        };
+        let ui = *self;
+        spawn_local(async move {
+            let Some(window) = web_sys::window() else {
+                return;
+            };
+            let copied =
+                JsFuture::from(window.navigator().clipboard().write_text(&export.text)).await;
+            ui.notice.set(Some(match copied {
+                Ok(_) => llm_notice(&export, "on the clipboard"),
+                Err(_) => "The browser did not allow copying; download it instead.".to_string(),
+            }));
+        });
+    }
+
+    /// Text pasted into the app, outside its fields: annotations, such as
+    /// a model's answer to the export for an LLM, in a code block or not.
+    pub fn pasted(&self, text: &str) {
+        self.import_text("the pasted text", llm::unfence(text));
+    }
+
     /// Merge the annotations in `text` into these, by id, and say what
     /// happened. They are anchored again with everything else: an annotation
     /// from another version of the document finds its text by its quote, or
@@ -130,11 +190,27 @@ impl Ui {
             }
         };
         let found = imported.annotations.len();
+        let mangled = imported
+            .annotations
+            .iter()
+            .filter(|annotation| annotation.comment().is_some_and(llm::mangled))
+            .count();
         let merged = self
             .annotations
             .try_update(|annotations| merge(annotations, imported.annotations))
             .unwrap_or_default();
         let mut notice = imported_notice(name, found, merged);
+        match mangled {
+            0 => {}
+            1 => notice.push_str(
+                " One holds control characters, as TeX does in JSON when its backslashes \
+                 are not doubled: check it.",
+            ),
+            n => notice.push_str(&format!(
+                " {n} hold control characters, as TeX does in JSON when its backslashes \
+                 are not doubled: check them."
+            )),
+        }
         if !imported.problems.is_empty() {
             let shown: Vec<String> = imported
                 .problems
@@ -245,7 +321,35 @@ fn imported_notice(name: &str, found: usize, merged: Merged) -> String {
     if merged.kept > 0 {
         parts.push(format!("{} already here", merged.kept));
     }
+    if merged.empty > 0 {
+        parts.push(format!("{} empty, left out", merged.empty));
+    }
+    if merged.refused > 0 {
+        parts.push(format!(
+            "{} refused, as a reply under another annotation's id or to itself",
+            merged.refused
+        ));
+    }
     format!("Imported {what} from {name}: {}.", parts.join(", "))
+}
+
+/// What the export for an LLM holds, once it is `done`, and what to do
+/// with the model's answer.
+fn llm_notice(export: &llm::Export, done: &str) -> String {
+    let threads = match export.threads {
+        0 => return format!("The export for an LLM is {done}. No comment in it awaits a reply."),
+        1 => "1 thread".to_string(),
+        n => format!("{n} threads"),
+    };
+    let open = match export.open {
+        0 => "none awaits a reply".to_string(),
+        1 => "1 awaits a reply".to_string(),
+        n => format!("{n} await a reply"),
+    };
+    format!(
+        "The export for an LLM is {done}: {threads}, {open}. \
+         Paste the model's answer here to bring its replies in."
+    )
 }
 
 /// Hand `text` to the browser as a file, without a round trip to a server.

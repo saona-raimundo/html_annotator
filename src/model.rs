@@ -359,6 +359,19 @@ impl Annotation {
             .or(self.body_value.as_deref())
     }
 
+    /// Whether it carries text and all of it is blank: a comment or a reply
+    /// left empty. One with no text at all is not blank, only wordless.
+    pub fn is_blank(&self) -> bool {
+        let value = self.body_value.as_deref();
+        let mut bodies = self.body.iter().flatten().peekable();
+        if value.is_none() && bodies.peek().is_none() {
+            return false;
+        }
+        value.is_none_or(|value| value.trim().is_empty())
+            && bodies
+                .all(|body| matches!(body, Body::Textual(body) if body.value.trim().is_empty()))
+    }
+
     /// The first name of the first creator that has one.
     pub fn creator_name(&self) -> Option<&str> {
         self.creator.iter().flatten().find_map(AgentRef::name)
@@ -1381,5 +1394,35 @@ mod tests {
             })),
             "Other"
         );
+    }
+
+    #[test]
+    fn a_reply_is_blank_when_all_its_text_is() {
+        let blank = |extra: Value| {
+            let mut json = json!({
+                "id": "urn:uuid:4",
+                "type": "Annotation",
+                "motivation": "replying",
+                "target": "urn:uuid:1"
+            });
+            json.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            serde_json::from_value::<Annotation>(json)
+                .unwrap()
+                .is_blank()
+        };
+        let textual = |value: &str| json!({"type": "TextualBody", "value": value});
+        assert!(blank(json!({"bodyValue": " \n"})));
+        assert!(blank(json!({"body": textual("")})));
+        assert!(blank(json!({"body": [textual(" "), textual("\t")]})));
+        assert!(!blank(json!({"bodyValue": "Yes."})));
+        assert!(!blank(json!({"body": [textual(" "), textual("Yes.")]})));
+        // Something said that is not text, and nothing at all, are not blank:
+        // only a reply that says nothing in words is.
+        assert!(!blank(
+            json!({"body": [textual(""), "https://example.org/answer.mp3"]})
+        ));
+        assert!(!blank(json!({})));
     }
 }

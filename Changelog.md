@@ -8,6 +8,25 @@ Also, we try to adhere to the [Conventional Commits specification](https://www.c
 
 ## Unreleased
 
+- An export for an LLM. *For an LLM (.md)* and *Copy for an LLM*, in the
+  export menu, write the document and its comments as one text for a chat
+  model: the document as Markdown, formulas as TeX between dollar signs,
+  each passage commented on marked where it stands, `<mark id="q1">`; then
+  the threads, each with its passage, its comments oldest first, and
+  whether it awaits a reply; then the instructions, and a W3C reply to
+  fill in for each open thread, its id, target, date and creator already
+  written, the creator an agent of type `Software` (§3.3.2), its text a
+  `TextualBody` whose `format` is `text/markdown` (§3.2.1). The model's
+  answer, pasted into the app outside a text field, is imported as a file
+  would be, in one step to undo, from the first code block it has. The
+  instructions are in English, and are rewritten, in any language, in the
+  settings behind the gear. On import, a reply under the id of another
+  annotation, or to itself, is refused, a blank reply is left out, and a
+  reply whose TeX lost its backslashes to JSON is pointed out. The reader
+  now records the document's blocks for it: headings, lists, code with its
+  language, tables, quotes, rules, breaks and images. The core writes the
+  export with `llm::render`, reads an answer with `llm::unfence`, and spots
+  damaged TeX with `llm::mangled`.
 - Replies. A comment, or a highlight, is replied to from its popover or
   its entry in the sidebar, in an editor that quotes what it answers; its
   replies are listed under it in both, in the order they were made, each

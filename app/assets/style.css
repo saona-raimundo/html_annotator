@@ -260,6 +260,26 @@ details.export > .panel {
 	background: var(--bg);
 }
 
+.panel textarea {
+	display: block;
+	width: 100%;
+	min-height: 10rem;
+	margin-top: 0.2rem;
+	padding: 0.25rem 0.4rem;
+	border: 1px solid var(--line);
+	border-radius: 0.3rem;
+	background: var(--bg);
+	font-size: 0.85rem;
+	resize: vertical;
+}
+
+/* The gear's panel holds a long field: it scrolls rather than run off the
+   window. */
+details.settings > .panel {
+	max-height: calc(100vh - 4rem);
+	overflow-y: auto;
+}
+
 .panel label.check {
 	display: flex;
 	gap: 0.4rem;

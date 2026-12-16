@@ -39,6 +39,7 @@ features = [
     "CaretPosition",
     "CharacterData",
     "Clipboard",
+    "ClipboardEvent",
     "Crypto",
     "DataTransfer",
     "DataTransferItem",

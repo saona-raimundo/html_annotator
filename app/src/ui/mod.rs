@@ -946,6 +946,9 @@ impl Ui {
             Listener::new(&document, "drop", move |event| {
                 ui.dropped(event.unchecked_ref())
             }),
+            Listener::new(&document, "paste", move |event| {
+                ui.paste(event.unchecked_ref())
+            }),
             Listener::new(&document, "pointerup", move |event| {
                 ui.pressing.set_value(false);
                 if ui.picking.get_untracked() {
@@ -1602,12 +1605,17 @@ pub fn App() -> impl IntoView {
     // document, the frame hears them (`Ui::loaded`).
     let over = window_event_listener(leptos::ev::dragover, |ev| incoming::allow_drop(&ev));
     let drop = window_event_listener(leptos::ev::drop, move |ev| ui.dropped(&ev));
+    // Text pasted outside the app's fields comes in as annotations: a
+    // model's answer to the export for an LLM. In the document, the frame
+    // hears it (`Ui::loaded`).
+    let paste = window_event_listener(leptos::ev::paste, move |ev| ui.paste(&ev));
     on_cleanup(move || {
         pressed.remove();
         focused.remove();
         keys.remove();
         over.remove();
         drop.remove();
+        paste.remove();
     });
 
     let run_scripts = Memo::new(move |_| ui.settings.with(|s| s.run_scripts));
@@ -1732,6 +1740,14 @@ pub fn App() -> impl IntoView {
                         close_menu(&ev);
                         ui.copy_markdown();
                     }>"Copy Markdown"</button>
+                    <button on:click=move |ev| {
+                        close_menu(&ev);
+                        ui.download_llm();
+                    }>"For an LLM (.md)"</button>
+                    <button on:click=move |ev| {
+                        close_menu(&ev);
+                        ui.copy_llm();
+                    }>"Copy for an LLM"</button>
                     <button on:click=move |ev| {
                         close_menu(&ev);
                         ui.download_html();

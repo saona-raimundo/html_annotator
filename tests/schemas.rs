@@ -12,6 +12,8 @@
 //!   TimeState and both selectors…) is found, by name;
 //! * a reply's motivation and its text's purpose are among those the model
 //!   lists;
+//! * the replies the export for an LLM asks a model to fill in meet every
+//!   MUST once filled, as software's, in Markdown, and come back as replies;
 //! * and, to check the harness rather than the crate, every example of the
 //!   Recommendation passes every MUST too.
 
@@ -21,8 +23,8 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use html_annotator::{
-    Agent, Annotation, Colour, Projection, Region, Span, SpecificResource, export, select,
-    timestamp,
+    Agent, Anchoring, Annotation, Colour, Method, Outline, Placed, Projection, Region, Span,
+    SpecificResource, export, import, llm, merge, select, timestamp,
 };
 
 fn suite() -> PathBuf {
@@ -475,6 +477,108 @@ fn a_reply_meets_every_must_and_replies_in_the_suite_s_terms() {
     broken["body"]["purpose"] = serde_json::json!("answering");
     assert!(!motivation.is_valid(&broken));
     assert!(!purpose.is_valid(&broken["body"]));
+}
+
+/// The replies the export for an LLM asks for, on the comments of
+/// [`ours`], filled in as a model fills them in.
+fn filled_in() -> Value {
+    let annotations = ours();
+    let projection = Projection::new(
+        "Under assumption A2, the value converges at rate O(1/n). This follows from the bias.",
+    );
+    let placed: Vec<Placed> = [(0, Span::new(21, 55)), (2, Span::new(0, 19))]
+        .into_iter()
+        .map(|(i, span)| Placed {
+            annotation: &annotations[i],
+            anchoring: Anchoring::Anchored {
+                spans: vec![span],
+                method: Method::Quote,
+            },
+            heading: None,
+            on_this_document: true,
+            replies: Vec::new(),
+        })
+        .collect();
+    let mut ids = [
+        "urn:uuid:5d2e1f0a-9b8c-4d7e-a6f5-0e1d2c3b4a59",
+        "urn:uuid:c4b3a291-8f7e-4d6c-b5a4-93827160f5e4",
+    ]
+    .into_iter();
+    let export = llm::render(
+        &placed,
+        &projection,
+        &Outline::default(),
+        "A report",
+        llm::INSTRUCTIONS,
+        &timestamp(1_791_730_000_000).unwrap(),
+        || ids.next().unwrap().to_string(),
+    );
+    let start = export.text.rfind("```json\n").unwrap();
+    let mut replies: Value = serde_json::from_str(llm::unfence(&export.text[start..])).unwrap();
+    replies[0]["body"]["value"] =
+        serde_json::json!("It is tight: the variance is $\\frac{p(1-p)}{n}$.");
+    replies[1]["body"]["value"] = serde_json::json!("**A2**, that every letter is likely.");
+    replies
+}
+
+#[test]
+fn the_replies_an_llm_fills_in_meet_every_must_and_come_back_as_replies() {
+    let replies = filled_in();
+    let replies = replies.as_array().unwrap();
+    assert_eq!(replies.len(), 2);
+    let musts = assertions("annotations/annotationMusts.test");
+    let optionals: Vec<Assertion> = [
+        "annotations/annotationOptionals.test",
+        "annotations/annotationsAgentOptionals.test",
+    ]
+    .iter()
+    .flat_map(|test| assertions(test))
+    .collect();
+    let motivation = definition_in("annotations.json", "motivationRecognizedIfPresent");
+    let purpose = definition_in("otherProperties.json", "purposeRecognizedIfPresent");
+    for reply in replies {
+        assert_eq!(failing(&musts, "must", reply), Vec::<String>::new());
+        let found = holding(&optionals, reply);
+        for promised in [
+            "3.3.1-annotationCreatedImplemented",
+            "3.3.1-annotationCreatorImplemented",
+            "3.3.2-annotationCreatorAgentTypeImplemented",
+            "3.3.2-annotationCreatorAgentNameImplemented",
+            "3.3.5-annotationMotivationImplemented",
+            "3.2.4-bodyETBTypeTextualBody",
+            "3.2.1-bodyFormat",
+            "3.3.5-bodyPurpose",
+        ] {
+            assert!(
+                found.iter().any(|name| name == promised),
+                "{promised} is not met; met are {found:?}"
+            );
+        }
+        assert!(motivation.is_valid(reply));
+        assert!(purpose.is_valid(&reply["body"]));
+        // By software (§3.3.2), in Markdown (RFC 7763), whose TeX is intact.
+        assert_eq!(reply["creator"]["type"], "Software");
+        assert_eq!(reply["body"]["format"], "text/markdown");
+    }
+
+    let mut annotations = ours();
+    let imported = import(&Value::Array(replies.clone()).to_string()).unwrap();
+    assert!(imported.problems.is_empty(), "{:?}", imported.problems);
+    let merged = merge(&mut annotations, imported.annotations);
+    assert_eq!(merged.added, 2);
+    let answered: Vec<Option<&str>> = annotations[3..]
+        .iter()
+        .map(Annotation::replies_to)
+        .collect();
+    assert_eq!(
+        answered,
+        [Some(ours()[0].id.as_str()), Some(ours()[2].id.as_str())]
+    );
+    assert_eq!(
+        annotations[3].comment(),
+        Some("It is tight: the variance is $\\frac{p(1-p)}{n}$.")
+    );
+    assert!(!llm::mangled(annotations[3].comment().unwrap()));
 }
 
 #[test]

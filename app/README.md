@@ -251,6 +251,20 @@ so it cannot be checked there.
   colour and count, `hue184-1`, with one rule per pair, as the
   highlights' are; no style of the page's own is changed.
 
+- **The reader records the document's blocks**, for the export for an LLM:
+  headings, lists with their start, items, quotes, code with its language,
+  tables, rows, cells, rules, breaks and images, each a span of the
+  projection with its depth, so that the Markdown is written from the very
+  text the annotations are anchored in. Other block elements, `p`, `div`,
+  `section`, `figure` and their kind, are divisions, which part paragraphs.
+  A code block's language is its `language-` class or, as Pandoc writes
+  it, its first class that is not one of Pandoc's own (`sourceCode`,
+  `code-with-copy`, …). A cell's
+  spans are its `colSpan` and `rowSpan` properties, which apply the table's
+  rules, `colspan="0"` being one column, and need no class of the frame's
+  realm. An image's source is left out when it is a `data:` URL, the image
+  itself, which no model reads as text.
+
 - **A region is in percent of what the image shows**: its box within its
   border and padding (`dom::content_rect`), which is what a media fragment
   is in percent of. A region drawn is widened to the whole percents around
@@ -455,6 +469,16 @@ the app's floor rather than the core's.
   Each fresh page drops the script and WebAssembly of builds it no longer
   loads. Other origins pass untouched and are never kept, and documents
   never pass through at all: they arrive by `srcdoc` and `blob:` URLs.
+- **A model's answer is pasted, not opened.** It comes back as text in a
+  chat, so Ctrl+V outside a text field, in the app or in the document,
+  imports it as a file would be, in one step to undo, from the first fenced
+  code block in it. With no document open, the app says to open one first.
+  A paste in a text field is the field's.
+- **Only the instructions for an LLM are the reader's to rewrite.** The
+  document, the threads and the replies to fill in are written around them
+  as they are, since the import depends on them. The default, in English,
+  is not kept in the browser, so that a better one reaches whoever never
+  changed it; *Restore the default instructions* empties the field.
 - **Turning page scripts on reloads the document.** A sandbox only applies
   from the frame's next navigation, and Leptos updates the frame in place, so
   the change sets the sandbox and then the frame's `srcdoc` again.

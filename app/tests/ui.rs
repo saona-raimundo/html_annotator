@@ -587,7 +587,8 @@ fn import(app: &Mounted<impl Sized>, name: &str, text: &str) {
 }
 
 /// Forget what this origin's storage keeps, so tests do not see each other:
-/// annotations, how the sidebar was laid out, and the colour picked last.
+/// annotations, how the sidebar was laid out, the colour picked last and
+/// the instructions for an LLM.
 fn forget_everything() {
     let storage = web_sys::window().unwrap().local_storage().unwrap().unwrap();
     let keys: Vec<String> = (0..storage.length().unwrap())
@@ -596,6 +597,7 @@ fn forget_everything() {
             key.starts_with("html-annotator/annotations/")
                 || key.starts_with("html-annotator/sidebar")
                 || key == "html-annotator/colour"
+                || key == "html-annotator/llm-instructions"
         })
         .collect();
     for key in keys {
@@ -699,6 +701,264 @@ async fn the_markdown_export_writes_formulas_as_tex() {
         "{text}"
     );
     assert!(text.contains("\nTight? — "), "{text}");
+    forget_everything();
+}
+
+/// Paste `text` on `target` as the browser delivers a paste, and say
+/// whether the app took it. The text is set on the event itself: browsers
+/// keep the data of a paste event made by a page's script from its
+/// listeners, as Firefox does.
+fn paste_on(target: &web_sys::EventTarget, text: &str) -> bool {
+    js_sys::Function::new_with_args(
+        "target, text",
+        "const data = new DataTransfer();
+        data.setData('text/plain', text);
+        const event = new ClipboardEvent('paste', {bubbles: true, cancelable: true});
+        Object.defineProperty(event, 'clipboardData', {value: data});
+        target.dispatchEvent(event);
+        return event.defaultPrevented;",
+    )
+    .call2(&JsValue::NULL, target, &JsValue::from_str(text))
+    .unwrap()
+    .as_bool()
+    .unwrap()
+}
+
+/// What the notice says, or nothing when there is none.
+fn notice(app: &Mounted<impl Sized>) -> String {
+    if app.has(".notice") {
+        app.text(".notice")
+    } else {
+        String::new()
+    }
+}
+
+/// The replies the export for an LLM asks for, as JSON.
+fn template(export: &str) -> serde_json::Value {
+    let start = export.rfind("```json\n").expect("a template") + "```json\n".len();
+    let end = start + export[start..].find("\n```").expect("its end");
+    serde_json::from_str(&export[start..end]).expect("JSON")
+}
+
+#[wasm_bindgen_test]
+async fn the_export_for_an_llm_marks_the_question_and_the_answer_is_pasted_back() {
+    capture_downloads();
+    let app = mount().await;
+    let (window, document) = app.open("toy.html", DOCUMENT).await;
+    comment_on(
+        &app,
+        &window,
+        &document,
+        "the value converges",
+        "O(1",
+        "Tight?",
+    )
+    .await;
+    app.press(".export", "For an LLM (.md)");
+    let (name, text) = last_download().expect("a download");
+    assert_eq!(name, "toy.llm.md");
+    assert!(
+        text.starts_with(
+            "<document title=\"Toy report\">\n\
+             ## Setup\n\n\
+             Let the alphabet be finite.\n\n\
+             ## Convergence\n\n\
+             Under assumption A2, <mark id=\"q1\">the value converges at rate $O(1/n)$</mark>. \
+             This follows.\n\
+             </document>\n\n<threads>\n<thread id=\"q1\" annotation=\"urn:uuid:"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("<quote>the value converges at rate $O(1/n)$</quote>\n<comment date=\""),
+        "{text}"
+    );
+    assert!(text.contains(">Tight?</comment>\n</thread>\n</threads>\n\n<instructions>\n"));
+    assert!(text.contains(html_annotator::llm::INSTRUCTIONS));
+    until("the notice", || {
+        notice(&app).contains("The export for an LLM is saved: 1 thread, 1 awaits a reply.")
+    })
+    .await;
+
+    // A model's answer, as models write it: in a code block, after a word.
+    let mut replies = template(&text);
+    replies[0]["body"]["value"] = serde_json::json!("Yes: the variance is $\\frac{1}{n}$.");
+    let answer = format!("Here it is:\n```json\n{replies:#}\n```\n");
+    assert!(paste_on(&host().body().unwrap(), &answer));
+    until("the reply", || {
+        app.text(".sidebar")
+            .contains("Yes: the variance is $\\frac{1}{n}$.")
+    })
+    .await;
+    until("the notice of the import", || {
+        notice(&app).contains("Imported 1 annotation from the pasted text: 1 new.")
+    })
+    .await;
+    assert!(
+        app.text(".sidebar .reply").contains("LLM"),
+        "{}",
+        app.text(".sidebar")
+    );
+    // A paste is one step to undo, as an import is.
+    tip_is(&app, "Undo", "Undo the pasted annotations (Ctrl+Z)").await;
+    click(history_button(&app, "Undo"));
+    until("the reply undone", || !app.has(".sidebar .reply")).await;
+    click(history_button(&app, "Redo"));
+    until("the reply again", || app.has(".sidebar .reply")).await;
+
+    // Pasted in the document, the same answer is already here.
+    assert!(paste_on(&document.body().unwrap(), &answer));
+    until("the second notice", || {
+        notice(&app).contains("1 already here")
+    })
+    .await;
+
+    // Under the id of the question it answers, a reply would replace it.
+    let question = replies[0]["target"].clone();
+    replies[0]["id"] = question;
+    assert!(paste_on(&host().body().unwrap(), &replies.to_string()));
+    until("the refusal", || notice(&app).contains("1 refused")).await;
+    assert!(app.text(".sidebar").contains("Tight?"));
+
+    // A reply the model left blank says nothing, and is left out.
+    assert!(paste_on(
+        &host().body().unwrap(),
+        &template(&text).to_string()
+    ));
+    until("the blank reply", || {
+        notice(&app).contains("1 empty, left out")
+    })
+    .await;
+
+    // TeX whose backslashes JSON took: \f of \frac became a form feed.
+    let mut mangled = template(&text);
+    mangled[0]["id"] = serde_json::json!("urn:uuid:00000000-0000-4000-8000-000000000001");
+    mangled[0]["body"]["value"] = serde_json::json!("It falls as \u{c}rac{1}{n}.");
+    assert!(paste_on(&host().body().unwrap(), &mangled.to_string()));
+    until("the warning", || {
+        notice(&app).contains("1 new. One holds control characters")
+    })
+    .await;
+    forget_everything();
+}
+
+#[wasm_bindgen_test]
+async fn the_export_for_an_llm_is_copied_too() {
+    // The clipboard is the test's: a page's script may write to the real one
+    // only after a gesture of the reader's.
+    js_sys::Function::new_no_args(
+        "window.__copied = null;
+        Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {
+            writeText: text => { window.__copied = text; return Promise.resolve(); },
+        }});",
+    )
+    .call0(&JsValue::NULL)
+    .unwrap();
+    let app = mount().await;
+    let (window, document) = app.open("toy.html", DOCUMENT).await;
+    comment_on(
+        &app,
+        &window,
+        &document,
+        "the value converges",
+        "O(1",
+        "Tight?",
+    )
+    .await;
+    app.press(".export", "Copy for an LLM");
+    until("the notice", || {
+        notice(&app)
+            .contains("The export for an LLM is on the clipboard: 1 thread, 1 awaits a reply.")
+    })
+    .await;
+    let copied = js_sys::Reflect::get(&web_sys::window().unwrap(), &JsValue::from_str("__copied"))
+        .unwrap()
+        .as_string()
+        .expect("the copied text");
+    assert!(
+        copied.starts_with("<document title=\"Toy report\">\n"),
+        "{copied}"
+    );
+    assert!(
+        copied.contains("<mark id=\"q1\">the value converges"),
+        "{copied}"
+    );
+    js_sys::Function::new_no_args("delete navigator.clipboard;")
+        .call0(&JsValue::NULL)
+        .unwrap();
+    forget_everything();
+}
+
+#[wasm_bindgen_test]
+async fn text_pasted_into_a_field_is_the_field_s_and_needs_a_document() {
+    let app = mount().await;
+    assert!(paste_on(&host().body().unwrap(), "[]"));
+    until("the notice", || {
+        notice(&app).contains("Open the document the pasted annotations are about first.")
+    })
+    .await;
+    // Opening the document puts the notice away.
+    app.open("toy.html", DOCUMENT).await;
+    until("the notice to go", || !app.has(".notice")).await;
+    assert!(!paste_on(&app.find("input[name=name]"), "[]"));
+    sleep(Duration::from_millis(100)).await;
+    assert!(!app.has(".notice"), "{}", notice(&app));
+    forget_everything();
+}
+
+#[wasm_bindgen_test]
+async fn the_instructions_for_an_llm_are_the_reader_s_until_the_default_is_restored() {
+    capture_downloads();
+    let key = "html-annotator/llm-instructions";
+    let storage = web_sys::window().unwrap().local_storage().unwrap().unwrap();
+    {
+        let app = mount().await;
+        app.open("toy.html", DOCUMENT).await;
+        let area: web_sys::HtmlTextAreaElement =
+            app.find("textarea[name=llm-instructions]").unchecked_into();
+        assert_eq!(area.value(), html_annotator::llm::INSTRUCTIONS);
+        area.set_value("Responde en español.");
+        area.dispatch_event(&event("change")).unwrap();
+        app.press(".export", "For an LLM (.md)");
+        let (_, text) = last_download().expect("a download");
+        assert!(
+            text.ends_with(
+                "</threads>\n\n<instructions>\nResponde en español.\n\n```json\n[]\n```\n</instructions>\n"
+            ),
+            "{text}"
+        );
+        assert_eq!(
+            storage.get_item(key).unwrap().as_deref(),
+            Some("Responde en español.")
+        );
+    }
+    // The reader's next visit.
+    sleep(Duration::from_millis(50)).await;
+    let app = mount_again();
+    let area: web_sys::HtmlTextAreaElement =
+        app.find("textarea[name=llm-instructions]").unchecked_into();
+    until("the instructions kept", || {
+        area.value() == "Responde en español."
+    })
+    .await;
+    let restore = || -> web_sys::HtmlButtonElement {
+        let buttons = app.root.query_selector_all(".settings button").unwrap();
+        (0..buttons.length())
+            .filter_map(|i| buttons.get(i))
+            .find(|b| {
+                b.text_content().unwrap_or_default().trim() == "Restore the default instructions"
+            })
+            .expect("the button to restore the default")
+            .unchecked_into()
+    };
+    assert!(!restore().disabled());
+    restore().click();
+    until("the default", || {
+        area.value() == html_annotator::llm::INSTRUCTIONS
+    })
+    .await;
+    assert_eq!(storage.get_item(key).unwrap(), None);
+    until("the button to be disabled", || restore().disabled()).await;
     forget_everything();
 }
 

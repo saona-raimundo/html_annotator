@@ -4,6 +4,13 @@
 //! id arriving twice is the same annotation, perhaps edited since. Importing a
 //! collaborator's file layers their annotations onto yours: new ids are
 //! added, and a known id is replaced only by a version that changed later.
+//!
+//! Only by a version of the same annotation, though. A reply that arrives
+//! under the id of an annotation that is no reply, or of a reply to another,
+//! is something else under a borrowed id, as a model that copied the id of
+//! the comment it answered writes: taken in, it would replace that comment.
+//! Such arrivals are refused, as is a reply to itself, and a reply that says
+//! nothing, as a template for one left unfilled.
 
 use std::collections::HashMap;
 
@@ -19,6 +26,11 @@ pub struct Merged {
     pub updated: usize,
     /// Arrivals ignored because the version already there is as recent.
     pub kept: usize,
+    /// Replies left out because they say nothing.
+    pub empty: usize,
+    /// Arrivals refused because they would make the annotation under their
+    /// id something else, or reply to themselves.
+    pub refused: usize,
 }
 
 /// Merge `incoming` into `annotations`, by id.
@@ -42,9 +54,20 @@ pub fn merge(
     let mut merged = Merged::default();
 
     for arrival in incoming {
+        let answers = arrival.replies_to().map(str::to_string);
+        if answers.as_deref() == Some(arrival.id.as_str()) {
+            merged.refused += 1;
+            continue;
+        }
+        if answers.is_some() && arrival.is_blank() {
+            merged.empty += 1;
+            continue;
+        }
         match index.get(&arrival.id) {
             Some(&i) => {
-                if changed_later(&arrival, &annotations[i]) {
+                if annotations[i].replies_to() != answers.as_deref() {
+                    merged.refused += 1;
+                } else if changed_later(&arrival, &annotations[i]) {
                     annotations[i] = arrival;
                     merged.updated += 1;
                 } else {
@@ -93,8 +116,7 @@ mod tests {
             merged,
             Merged {
                 added: 2,
-                updated: 0,
-                kept: 0
+                ..Merged::default()
             }
         );
         let ids: Vec<&str> = mine.iter().map(|a| a.id.as_str()).collect();
@@ -133,6 +155,83 @@ mod tests {
         let before = mine.clone();
         assert_eq!(merge(&mut mine, before.clone()).kept, 1);
         assert_eq!(mine, before);
+    }
+
+    fn reply(id: &str, to: &str, modified: Option<&str>, text: &str) -> Annotation {
+        let mut reply = Annotation::reply(
+            id.to_string(),
+            "2026-10-11T10:00:00Z".to_string(),
+            None,
+            to,
+            "first",
+        )
+        .expect("a reply");
+        if let Some(modified) = modified {
+            reply.set_comment(text, modified.to_string());
+        }
+        reply
+    }
+
+    #[test]
+    fn a_reply_under_the_id_of_an_annotation_that_is_no_reply_is_refused() {
+        let question = annotation("urn:a", "2026-10-11T10:00:00Z", None, "Why?");
+        let mut mine = vec![question.clone()];
+        // As a model writes it when it copies the id of what it answers.
+        let borrowed = reply("urn:a", "urn:b", Some("2026-10-12T08:00:00Z"), "Because.");
+        let merged = merge(&mut mine, [borrowed]);
+        assert_eq!((merged.refused, merged.updated), (1, 0));
+        assert_eq!(mine, [question]);
+    }
+
+    #[test]
+    fn a_reply_to_itself_is_refused() {
+        let mut mine = Vec::new();
+        let merged = merge(&mut mine, [reply("urn:r", "urn:r", None, "")]);
+        assert_eq!((merged.refused, merged.added), (1, 0));
+        assert!(mine.is_empty());
+    }
+
+    #[test]
+    fn a_reply_is_replaced_only_by_a_reply_to_the_same_annotation() {
+        let first = reply("urn:r", "urn:a", None, "");
+        let mut mine = vec![first.clone()];
+        let later = "2026-10-12T08:00:00Z";
+        let moved = reply("urn:r", "urn:b", Some(later), "Moved.");
+        let unreplied = annotation("urn:r", "2026-10-11T10:00:00Z", Some(later), "No reply.");
+        let merged = merge(&mut mine, [moved, unreplied]);
+        assert_eq!((merged.refused, merged.updated), (2, 0));
+        assert_eq!(mine, [first]);
+
+        let edited = reply("urn:r", "urn:a", Some(later), "Edited.");
+        assert_eq!(merge(&mut mine, [edited]).updated, 1);
+        assert_eq!(mine[0].comment(), Some("Edited."));
+    }
+
+    #[test]
+    fn a_reply_that_says_nothing_is_left_out() {
+        // A reply of the export for an LLM, its text not filled in.
+        let unfilled: Annotation = serde_json::from_str(
+            r#"{
+                "@context": "http://www.w3.org/ns/anno.jsonld",
+                "id": "urn:uuid:reply-1",
+                "type": "Annotation",
+                "motivation": "replying",
+                "created": "2026-12-16T09:30:00Z",
+                "creator": {"type": "Software", "name": "LLM"},
+                "target": "urn:a",
+                "body": {
+                    "type": "TextualBody",
+                    "purpose": "replying",
+                    "format": "text/markdown",
+                    "value": " "
+                }
+            }"#,
+        )
+        .expect("an annotation");
+        let mut mine = vec![annotation("urn:a", "2026-10-11T10:00:00Z", None, "Why?")];
+        let merged = merge(&mut mine, [unfilled]);
+        assert_eq!((merged.empty, merged.added), (1, 0));
+        assert_eq!(mine.len(), 1);
     }
 
     #[test]
@@ -175,7 +274,7 @@ mod tests {
             Merged {
                 added: 1,
                 updated: 1,
-                kept: 0
+                ..Merged::default()
             }
         );
         assert_eq!(mine.len(), 1);

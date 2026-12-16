@@ -23,6 +23,8 @@
 //! * [`collection`]: export as an `AnnotationCollection`, and import of what
 //!   other tools write.
 //! * [`markdown`]: the human-readable export, formulas as TeX.
+//! * [`llm`]: the export for an LLM: the document as Markdown, the
+//!   commented passages marked, the threads, and the replies to fill in.
 //! * [`embed`]: annotations carried inside the HTML file they annotate.
 //! * [`folder`]: the references of a document and its stylesheets, resolved
 //!   to the files of the folder it came in.
@@ -51,7 +53,7 @@ pub mod projection;
 pub use projection::{Projection, Span, coverage, coverage_with};
 
 pub mod outline;
-pub use outline::{Formula, Heading, Math, Outline, Piece};
+pub use outline::{Block, BlockKind, Formula, Heading, Math, Outline, Piece};
 
 pub mod mathml;
 
@@ -68,6 +70,8 @@ pub mod thread;
 pub use thread::{Thread, answers, threads};
 
 pub mod markdown;
+
+pub mod llm;
 
 pub mod embed;
 
