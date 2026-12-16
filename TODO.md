@@ -158,13 +158,53 @@ Decided:
 - Open: whether a highlight with no comment can be replied to. (Yes,
   above.)
 
-## Later, to discuss: suggested edits
+## Not planned: suggested edits
 
-Replace X with Y, add X, remove X. **W3C**: the motivation `editing`
-(§3.3.5), "to request a change or edit to the Target", with the new text
-as the body.
+**Not planned.** A suggestion to replace, add or remove words would be a
+third kind of annotation beside the comment and the highlight, and here it
+would add more than it gives:
 
-To discuss: how an insertion is targeted, since a quote must quote
-something (the words on either side?); how the Markdown export shows each
-kind, ~~X~~ → Y; whether an author can mark one as applied, which the
-model has no property for (a tag, or a reply).
+- **Nothing would apply it.** A word processor's suggestion earns a kind of
+  its own because the author accepts it with a click and the text changes.
+  Here the page is rendered from a source the tool never sees, such as a
+  `.qmd`, so the author applies every suggestion by hand, as they act on a
+  comment. A comment on the words, giving the new ones, already says it,
+  and a reply under it, *Done*, says it was applied. The W3C's own example
+  for a quote is this one: a reader selects a misspelt word and comments
+  with its right spelling (Selectors and States §3.4).
+- **Noise.** A third button in the menu a selection opens, a third kind of
+  entry in the sidebar, the popover and the Markdown export, and a second
+  way to say what a comment says, so that one export would mix both. And it
+  would serve prose only: a number, a table or a figure made by code is
+  changed in the code, which the page does not show.
+- **No common set of edits.** Word's and LibreOffice's tracked changes
+  record insertions and deletions; CriticMarkup has addition, deletion and
+  substitution; GitHub's suggested changes replace the selected lines;
+  proofreading marks (ISO 5776) have many more. What they share is one
+  operation, replacing some text with other text: adding replaces no text,
+  and removing replaces it with none.
+
+**W3C: in part.** The motivation `editing` (§3.3.5; Vocabulary §2.3.6) is
+"to request a change or edit to the Target", and no more: the
+specifications do not say whether its body is the new text or an
+instruction, and have no insertion, deletion or replacement. Any structure
+would be this tool's own, and an `editing` annotation from another tool
+could hold an instruction that this one would show as the new text. An
+insertion has no words to quote: the W3C's schemas accept an empty quote,
+an `exact` of `""` between a `prefix` and a `suffix`, and a position whose
+`start` is its `end`, but the Data Model does not say what either selects
+(§4.2.4, §4.2.5). GitHub's way round it is to select the words beside the
+insertion and write them again with it.
+
+What would change this: a way to apply suggestions to the source, such as
+a script that finds each quoted passage in the `.qmd` and replaces it. Then
+suggestions would pay for themselves, built on that one operation: a
+*Suggest* action whose editor starts from the selected text, saved with the
+motivation `editing` and the new text as its body. The Markdown export
+would show one as ~~X~~ → Y, and a reply would mark it applied, which the
+model has no property for.
+
+A smaller step, should rewording long sentences turn out common: a button
+in the comment editor that starts the comment from the selected text, to be
+edited rather than retyped. It stays a comment, and the export already
+quotes the old words above it.
