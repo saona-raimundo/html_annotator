@@ -1,6 +1,6 @@
 # HTML annotator: specification and plan
 
-*Draft, 2026-10-11; revised 2026-12-13 after a conformance review against the W3C Recommendation and narrowing math to MathML, 2026-12-14 after the first review, so that part of a formula can be quoted, and 2026-12-15 for version 0.1.0, which settles the open decisions, takes in the stretch goals and adds undo and redo (F8) and colours (F9); since then, keyboard and touch (F10) and comments on an element or the whole document (F11).*
+*Draft, 2026-10-11; revised 2026-12-13 after a conformance review against the W3C Recommendation and narrowing math to MathML, 2026-12-14 after the first review, so that part of a formula can be quoted, and 2026-12-15 to 2026-12-17 for version 0.1.0, which settles the open decisions, takes in the stretch goals and adds undo and redo (F8), colours (F9), keyboard and touch (F10), comments on an element or the whole document (F11), replies (F12) and an export for an LLM (F13).*
 
 ## Summary
 
@@ -36,7 +36,7 @@ Every feature below maps onto standard constructs. The one place v1 knowingly be
 | F12 | Replies | A comment, or a highlight, is replied to from its popover or its entry in the sidebar; its replies are listed under it in both, in the order they were made, each edited and deleted as a comment is. Threads are flat: a reply to a reply joins the thread its chain began from. Deleting a comment deletes its replies with it, in one step to undo, and its button says how many once pressed. A reply whose annotation is not here is listed under *Unanchored*. Carried as an annotation of its own, `replying` (§3.3.5) to the other by its IRI (see Replies below). |
 | F13 | Export for an LLM | The document and its comments as one text for a chat model, to download or copy: the document in Markdown with each passage commented on marked where it stands, the threads, instructions that the reader may rewrite in the settings, and a W3C reply to fill in for each thread awaiting an answer. The model's answer, pasted into the app, is imported as replies, credited to it as an agent of type `Software` (§3.3.2), its text `text/markdown` (§3.2.1). See *Export for an LLM* below. |
 
-Not in v1: real-time collaboration, PDF or image targets, annotation tags, and any server sync. Threaded replies were left out too, and came after 0.1.0 (F12). Math rendered by MathJax or KaTeX was to be left out as well, with math supported only as native MathML; the stretch goals of phase 6 brought both in, and 0.1.0 has them (see Math below).
+Not in v1: real-time collaboration, PDF or image targets, annotation tags, and any server sync. Threaded replies were left out too, and came later, as flat threads (F12). Math rendered by MathJax or KaTeX was to be left out as well, with math supported only as native MathML; the stretch goals of phase 6 brought both in, and 0.1.0 has them (see Math below).
 
 ## Data model
 
@@ -303,7 +303,7 @@ Estimates are in focused working days.
 
 Phase 0 is the gate for the DOM layer. If the sandbox or highlighting checks fail, revisit the rendering approach (for example, a shadow-DOM container instead of the iframe) before phase 2; the core crate in phase 1 doesn’t depend on it.
 
-All seven phases are done. Version 0.1.0 has them, the stretch goals included, with the changes the first review asked for.
+All seven phases are done. Version 0.1.0 has them, the stretch goals included, with the changes the first review asked for and features F8 to F13.
 
 ## Decisions that were open
 

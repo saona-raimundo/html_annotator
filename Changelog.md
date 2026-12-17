@@ -8,102 +8,11 @@ Also, we try to adhere to the [Conventional Commits specification](https://www.c
 
 ## [Unreleased]
 
-- An export for an LLM. *For an LLM (.md)* and *Copy for an LLM*, in the
-  export menu, write the document and its comments as one text for a chat
-  model: the document as Markdown, formulas as TeX between dollar signs,
-  each passage commented on marked where it stands, `<mark id="q1">`; then
-  the threads, each with its passage, its comments oldest first, and
-  whether it awaits a reply; then the instructions, and a W3C reply to
-  fill in for each open thread, its id, target, date and creator already
-  written, the creator an agent of type `Software` (§3.3.2), its text a
-  `TextualBody` whose `format` is `text/markdown` (§3.2.1). The model's
-  answer, pasted into the app outside a text field, is imported as a file
-  would be, in one step to undo, from the first code block it has. The
-  instructions are in English, and are rewritten, in any language, in the
-  settings behind the gear. On import, a reply under the id of another
-  annotation, or to itself, is refused, a blank reply is left out, and a
-  reply whose TeX lost its backslashes to JSON is pointed out. The reader
-  now records the document's blocks for it: headings, lists, code with its
-  language, tables, quotes, rules, breaks and images. The core writes the
-  export with `llm::render`, reads an answer with `llm::unfence`, and spots
-  damaged TeX with `llm::mangled`.
-- Replies. A comment, or a highlight, is replied to from its popover or
-  its entry in the sidebar, in an editor that quotes what it answers; its
-  replies are listed under it in both, in the order they were made, each
-  edited and deleted as a comment is. Deleting a comment deletes its
-  replies with it, in one step to undo, and its Delete button says how
-  many once pressed. A reply is an annotation of its own, `replying`
-  (§3.3.5) to the other by its IRI, as in the Vocabulary's example
-  (§2.3.12), with a `TextualBody` whose purpose is `replying`: it travels
-  in the same files and merges by id, so that a collaborator's replies
-  join their threads. Threads are flat: a reply to a reply joins the
-  thread its chain began from. A reply whose annotation is not here is
-  listed under *Unanchored*. The W3C export and *Save with annotations*
-  write each thread after its annotation, and the Markdown export lists
-  the replies under it. The sidebar's heading and the Markdown export
-  count the replies apart, *1 annotation and 2 replies*. The core makes a
-  reply with `Annotation::reply`, reads one as `About::Reply`, threads
-  annotations with `threads` and `answers`, and `place` gives each placed
-  annotation its `replies`.
-- Comments on a region of an image. While picking, a drag on an image, a
-  drawing, a canvas or a video draws a rectangle, and takes that region of
-  it; a click still takes the whole element, and the label says that a
-  region can be drawn. The comment targets the image's `CssSelector`
-  refined (§4.2.9) by a `FragmentSelector` that conforms to Media
-  Fragments, `xywh=percent:x,y,w,h` (§4.2.1), in whole percents of what
-  the image shows, so it holds however large the image is shown. It shows
-  as a box over the region in the comment's colour, in focus when read; a
-  click in it reads it. The sidebar lists it as a region of its image,
-  and the Markdown export quotes it by the image's selector and where it
-  lies. The core types `FragmentSelector` and `refinedBy`, reads a region
-  as `About::Region`, and makes one with `SpecificResource::region`; a
-  refinement it cannot follow leaves an annotation unanchored rather than
-  on the whole element.
-- The sample has a figure: section 3 plots the estimator's error against
-  the sample size, an SVG image as Quarto embeds one, to try comments on an
-  element with. Its source, `tests/quarto/source.qmd`, has the figure too,
-  and the corpus's counts for it grew by the figure's caption.
-- Comments on an element, and notes on the whole document. An element is
-  picked as the browsers' developer tools pick one: from the bar or with
-  `e`, the element under the pointer is outlined and named, ↑ and ↓ climb
-  to its parent and back, a click or a tap takes it, Escape gives up; a
-  drawing or a formula is taken whole. The comment targets it by a
-  `CssSelector` (§4.2.2), its id or a path from the nearest ancestor with
-  one, and shows as a margin round it in the comment's colour, which a
-  click opens. It stands where the element's text begins, in the sidebar,
-  labelled with what the element is, and in the exports, quoted by its
-  text or else its selector. A note on the whole document, from the top
-  of the sidebar, has a target with no selector and comes first, in the
-  sidebar and in the Markdown. The core reads both kinds of target as
-  such: `CssSelector` is typed, and `Annotation::about` says whether an
-  annotation is on text, an element or the whole document.
-- Fixed: after a deploy, the service worker forgot the old build's script
-  and WebAssembly only when trunk had named them by a hash of sixteen
-  digits. Trunk writes it without leading zeros, so one build in sixteen
-  has fewer, and its files were kept for good. The offline check now
-  starts from such a build every time.
-- The menu after a selection is two icons in a pill, a speech bubble to
-  comment and a highlighter to highlight, each with a tip saying which,
-  where it was two worded buttons.
-- Fixed: the welcome could not be scrolled, so on a phone, or zoomed in,
-  its end could not be read; it now scrolls on its own where it does not
-  fit, with less room around it on narrow screens.
-- Keyboard navigation and touch. The sidebar's entries are a list the
-  keyboard moves through: one stop for Tab, ↑ and ↓, Home and End, each
-  brought into view as it takes the focus; Enter edits and Delete deletes,
-  the focus coming back to the list. `j` and `k` move to the next and
-  previous annotation from the app or the document, and with the sidebar
-  hidden open its popover; with text selected, `c` comments and `h`
-  highlights. A selection made by touch, which no pointer is lifted to
-  end, is offered the menu once it rests; an entry's *Edit* and *Delete*
-  show where there is no hover; and controls are 44 pixels where the
-  pointer is coarse.
-- `TODO.md`: the features to come, with a draft plan each.
+## [0.1.0] - 2026-12-17
 
-## [0.1.0] - 2026-12-15
-
-The first version: everything in the specification, its stretch goals, and
-what the first review asked for, as they were built.
+The first version: everything in the specification, its stretch goals,
+what the first review asked for, and the features `TODO.md` planned next,
+as they were built.
 
 - The core crate (phase 1). Pure Rust, `#![forbid(unsafe_code)]`, five
   dependencies, tested natively:
@@ -290,6 +199,111 @@ what the first review asked for, as they were built.
     is a step, which keeps only the annotations it touched. Each document
     opened has a history of its own, and text fields keep their own undo.
     A comment saved unchanged is left as it was, its date included.
+- Then the features `TODO.md` planned (F10 to F13), and what came with
+  them:
+  - `TODO.md`: the features to come, with a draft plan each.
+  - Keyboard navigation and touch. The sidebar's entries are a list the
+    keyboard moves through: one stop for Tab, ↑ and ↓, Home and End, each
+    brought into view as it takes the focus; Enter edits and Delete deletes,
+    the focus coming back to the list. `j` and `k` move to the next and
+    previous annotation from the app or the document, and with the sidebar
+    hidden open its popover; with text selected, `c` comments and `h`
+    highlights. A selection made by touch, which no pointer is lifted to end,
+    is offered the menu once it rests; an entry's *Edit* and *Delete* show
+    where there is no hover; and controls are 44 pixels where the pointer is
+    coarse.
+  - Fixed: the welcome could not be scrolled, so on a phone, or zoomed in, its
+    end could not be read; it now scrolls on its own where it does not fit,
+    with less room around it on narrow screens.
+  - The menu after a selection is two icons in a pill, a speech bubble to
+    comment and a highlighter to highlight, each with a tip saying which,
+    where it was two worded buttons.
+  - Fixed: after a deploy, the service worker forgot the old build's script
+    and WebAssembly only when trunk had named them by a hash of sixteen
+    digits. Trunk writes it without leading zeros, so one build in sixteen has
+    fewer, and its files were kept for good. The offline check now starts from
+    such a build every time.
+  - Comments on an element, and notes on the whole document. An element is
+    picked as the browsers' developer tools pick one: from the bar or with
+    `e`, the element under the pointer is outlined and named, ↑ and ↓ climb to
+    its parent and back, a click or a tap takes it, Escape gives up; a drawing
+    or a formula is taken whole. The comment targets it by a `CssSelector`
+    (§4.2.2), its id or a path from the nearest ancestor with one, and shows
+    as a margin round it in the comment's colour, which a click opens. It
+    stands where the element's text begins, in the sidebar, labelled with what
+    the element is, and in the exports, quoted by its text or else its
+    selector. A note on the whole document, from the top of the sidebar, has a
+    target with no selector and comes first, in the sidebar and in the
+    Markdown. The core reads both kinds of target as such: `CssSelector` is
+    typed, and `Annotation::about` says whether an annotation is on text, an
+    element or the whole document.
+  - The sample has a figure: section 3 plots the estimator's error against the
+    sample size, an SVG image as Quarto embeds one, to try comments on an
+    element with. Its source, `tests/quarto/source.qmd`, has the figure too,
+    and the corpus's counts for it grew by the figure's caption.
+  - Comments on a region of an image. While picking, a drag on an image, a
+    drawing, a canvas or a video draws a rectangle, and takes that region of
+    it; a click still takes the whole element, and the label says that a
+    region can be drawn. The comment targets the image's `CssSelector` refined
+    (§4.2.9) by a `FragmentSelector` that conforms to Media Fragments,
+    `xywh=percent:x,y,w,h` (§4.2.1), in whole percents of what the image
+    shows, so it holds however large the image is shown. It shows as a box
+    over the region in the comment's colour, in focus when read; a click in it
+    reads it. The sidebar lists it as a region of its image, and the Markdown
+    export quotes it by the image's selector and where it lies. The core types
+    `FragmentSelector` and `refinedBy`, reads a region as `About::Region`, and
+    makes one with `SpecificResource::region`; a refinement it cannot follow
+    leaves an annotation unanchored rather than on the whole element.
+  - Replies. A comment, or a highlight, is replied to from its popover or its
+    entry in the sidebar, in an editor that quotes what it answers; its
+    replies are listed under it in both, in the order they were made, each
+    edited and deleted as a comment is. Deleting a comment deletes its replies
+    with it, in one step to undo, and its Delete button says how many once
+    pressed. A reply is an annotation of its own, `replying` (§3.3.5) to the
+    other by its IRI, as in the Vocabulary's example (§2.3.12), with a
+    `TextualBody` whose purpose is `replying`: it travels in the same files
+    and merges by id, so that a collaborator's replies join their threads.
+    Threads are flat: a reply to a reply joins the thread its chain began
+    from. A reply whose annotation is not here is listed under *Unanchored*.
+    The W3C export and *Save with annotations* write each thread after its
+    annotation, and the Markdown export lists the replies under it. The
+    sidebar's heading and the Markdown export count the replies apart, *1
+    annotation and 2 replies*. The core makes a reply with
+    `Annotation::reply`, reads one as `About::Reply`, threads annotations with
+    `threads` and `answers`, and `place` gives each placed annotation its
+    `replies`.
+  - An export for an LLM. *For an LLM (.md)* and *Copy for an LLM*, in the
+    export menu, write the document and its comments as one text for a chat
+    model: the document as Markdown, formulas as TeX between dollar signs,
+    each passage commented on marked where it stands, `<mark id="q1">`; then
+    the threads, each with its passage, its comments oldest first, and whether
+    it awaits a reply; then the instructions, and a W3C reply to fill in for
+    each open thread, its id, target, date and creator already written, the
+    creator an agent of type `Software` (§3.3.2), its text a `TextualBody`
+    whose `format` is `text/markdown` (§3.2.1). The model's answer, pasted
+    into the app outside a text field, is imported as a file would be, in one
+    step to undo, from the first code block it has. The instructions are in
+    English, and are rewritten, in any language, in the settings behind the
+    gear. On import, a reply under the id of another annotation, or to itself,
+    is refused, a blank reply is left out, and a reply whose TeX lost its
+    backslashes to JSON is pointed out. The reader now records the document's
+    blocks for it: headings, lists, code with its language, tables, quotes,
+    rules, breaks and images. The core writes the export with `llm::render`,
+    reads an answer with `llm::unfence`, and spots damaged TeX with
+    `llm::mangled`.
+  - `tests/llm`: questions on the sample for a chat model, their export, and
+    the answer Claude Haiku 4.5 gave, which `tests/schemas.rs` imports: each
+    reply passes the W3C's MUSTs and joins the thread it answers. Its README
+    says how to put the questions to a local model.
+  - CI runs the Node 24 versions of GitHub's own actions, `checkout` v7,
+    `upload-pages-artifact` v5 and `deploy-pages` v5: GitHub took Node 20 off
+    its runners in September 2026.
+  - The browser tests have two minutes for each suite, in CI and with
+    `just test`, where wasm-bindgen's runner gave twenty seconds: the
+    interface tests had come to take sixteen in Firefox.
+  - Fixed: an interface test failed in Chrome under WebDriver, where a page is
+    780 pixels wide: it dragged the sidebar to 500 pixels, more than such a
+    window leaves it. It now drags halfway to the widest the window allows.
 - The phase 0 spike in `app/`, with its findings in `app/README.md`. The
   interface replaced it in phase 3.
 - The first fixture family, `tests/quarto`, from phase 0.
