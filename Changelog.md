@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Also, we try to adhere to the [Conventional Commits specification](https://www.conventionalcommits.org/en/v1.0.0/).
 
-## Unreleased
+## [Unreleased]
 
 - An export for an LLM. *For an LLM (.md)* and *Copy for an LLM*, in the
   export menu, write the document and its comments as one text for a chat
@@ -295,3 +295,6 @@ what the first review asked for, as they were built.
 - The first fixture family, `tests/quarto`, from phase 0.
 - An escalation, `escalations/mathml-highlight`: neither Chromium nor Firefox
   styles stretchy MathML operators with `::highlight()`.
+
+[Unreleased]: https://github.com/saona-raimundo/html_annotator/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/saona-raimundo/html_annotator/releases/tag/v0.1.0
