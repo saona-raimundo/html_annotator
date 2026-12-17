@@ -1762,10 +1762,15 @@ async fn the_sidebar_is_as_wide_as_its_edge_is_dragged_within_limits() {
         app.find(".splitter").dispatch_event(&event).unwrap();
     };
 
-    // Its edge follows the pointer, and the frame gives up the room.
-    let frame = widths(&app).1;
-    drag_edge(&app, main.right() - 500.0);
-    until("500 pixels", || near(500.0)).await;
+    // Its edge follows the pointer, and the frame gives up the room: here
+    // halfway from where it starts to the widest it may be, since the room
+    // is the window's, and headless Chrome's is 780 pixels wide unless told
+    // otherwise.
+    let widest = main.width() - 320.0;
+    let (start, frame) = widths(&app);
+    let wider = ((start + widest) / 2.0).round();
+    drag_edge(&app, main.right() - wider);
+    until("a wider sidebar", || near(wider)).await;
     assert!(widths(&app).1 < frame);
     // No narrower than 240 pixels, however far to the right, and that is
     // where the next step starts from: one step left is one step wider.
@@ -1776,7 +1781,6 @@ async fn the_sidebar_is_as_wide_as_its_edge_is_dragged_within_limits() {
     until("a step wider", || near(256.0)).await;
     // No wider than leaves the document 320, however far to the left.
     drag_edge(&app, main.left() + 100.0);
-    let widest = main.width() - 320.0;
     until("the widest", || near(widest)).await;
     assert!((said() - widest).abs() < 1.0);
     press("ArrowRight");
