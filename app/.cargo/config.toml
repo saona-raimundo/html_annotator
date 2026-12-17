@@ -4,3 +4,9 @@
 # `cargo build`, which never uses a runner.
 [target.wasm32-unknown-unknown]
 runner = "wasm-bindgen-test-runner"
+
+# The runner gives a whole test binary 20 seconds, and tests/ui.rs takes
+# about 17 in Firefox: two minutes leaves it room to grow, with `just test`
+# and in CI alike. The variable, set in the environment, still wins.
+[env]
+WASM_BINDGEN_TEST_TIMEOUT = "120"
