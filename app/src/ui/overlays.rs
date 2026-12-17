@@ -11,6 +11,7 @@ use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
 use super::sidebar::{Replies, clip, delete_label, meta};
+use super::written::said;
 use super::{Anchor, Editing, Kind, Overlay, Ui, View, colours, icons};
 
 /// Width given to an overlay when keeping it inside the frame.
@@ -138,12 +139,7 @@ fn Popover(at: Anchor, ids: Vec<String>) -> impl IntoView {
             view! {
                 // In its thread's colour, as its entry in the sidebar is.
                 <li style=format!("--mark: {}", view.colour.shades()[0].css())>
-                    {match &view.comment {
-                        Some(comment) => {
-                            view! { <p class="comment">{comment.clone()}</p> }.into_any()
-                        }
-                        None => view! { <p class="comment plain">"Highlight"</p> }.into_any(),
-                    }} <p class="meta">{meta(&view)}</p> <Replies replies=view.replies.clone() />
+                    {said(&view)} <p class="meta">{meta(&view)}</p> <Replies replies=view.replies.clone() />
                     <p class="actions">
                         <button on:click=edit>"Edit"</button>
                         <button on:click=delete class:danger=confirming>
@@ -169,7 +165,7 @@ fn Popover(at: Anchor, ids: Vec<String>) -> impl IntoView {
 /// has none. A reply in no thread quotes what it is.
 fn answered(thread: &View) -> String {
     match &thread.comment {
-        Some(comment) if thread.kind != Kind::Reply => comment.clone(),
+        Some(comment) if thread.kind != Kind::Reply => comment.value.clone(),
         _ => thread.excerpt.clone(),
     }
 }

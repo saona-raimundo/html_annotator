@@ -494,7 +494,109 @@ main {
 
 .comment {
 	margin: 0 0 0.25rem;
+	overflow-wrap: anywhere;
+}
+
+/* A comment, a reply or another text, as written: plain text keeps its
+   lines; Markdown and HTML are laid out, compactly. */
+.written[data-format="plain"],
+.written .raw {
 	white-space: pre-wrap;
+}
+
+.written > :first-child {
+	margin-top: 0;
+}
+
+.written > :last-child {
+	margin-bottom: 0;
+}
+
+.written :is(p, ul, ol, dl, blockquote, pre, table, figure, details) {
+	margin: 0.35rem 0;
+}
+
+.written :is(ul, ol) {
+	padding-left: 1.25rem;
+}
+
+.written blockquote {
+	margin-left: 0;
+	padding-left: 0.6rem;
+	border-left: 2px solid var(--line);
+	color: var(--muted);
+}
+
+.written pre {
+	overflow-x: auto;
+	padding: 0.35rem 0.5rem;
+	border-radius: 0.3rem;
+	background: var(--surface);
+	white-space: pre;
+}
+
+.written code {
+	font-size: 0.9em;
+}
+
+/* A heading in a comment is a line in bold: the page's own headings stay
+   the page's. */
+.written .heading {
+	font-weight: 600;
+}
+
+.written table {
+	display: block;
+	overflow-x: auto;
+	border-collapse: collapse;
+}
+
+.written :is(th, td) {
+	padding: 0.1rem 0.4rem;
+	border: 1px solid var(--line);
+}
+
+.written hr {
+	margin: 0.5rem 0;
+	border: none;
+	border-top: 1px solid var(--line);
+}
+
+.written math[display="block"] {
+	overflow-x: auto;
+	overflow-y: hidden;
+}
+
+/* A link to an image, which is never loaded. */
+.written .image::before {
+	content: "Image: ";
+	color: var(--muted);
+}
+
+/* A formula that could not be read: its TeX, the reason as its tip. */
+.written .tex {
+	color: var(--danger);
+	text-decoration: underline dotted;
+	cursor: help;
+}
+
+/* A text meant as something else than a comment, labelled with what. */
+.purposed {
+	display: flex;
+	gap: 0.4rem;
+	align-items: baseline;
+	margin: 0 0 0.25rem;
+}
+
+.purpose {
+	flex: none;
+	margin: 0;
+	color: var(--muted);
+	font-size: 0.75rem;
+}
+
+.purposed .written {
+	min-width: 0;
 	overflow-wrap: anywhere;
 }
 

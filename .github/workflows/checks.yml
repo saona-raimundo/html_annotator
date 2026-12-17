@@ -91,9 +91,9 @@ jobs:
       # they are read by the shell: the `env` expression context only holds
       # what the workflow itself sets.
       - name: Firefox
-        run: GECKODRIVER="$GECKOWEBDRIVER/geckodriver" cargo test --locked --target wasm32-unknown-unknown --test dom --test ui --test fixtures
+        run: GECKODRIVER="$GECKOWEBDRIVER/geckodriver" cargo test --locked --target wasm32-unknown-unknown --test dom --test ui --test fixtures --test written
       - name: Chrome
-        run: CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver" cargo test --locked --target wasm32-unknown-unknown --test dom --test ui --test fixtures
+        run: CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver" cargo test --locked --target wasm32-unknown-unknown --test dom --test ui --test fixtures --test written
       # The service worker, against a release build: tests/offline.py opens
       # the app online, stops serving it and opens it again, then serves a
       # build under new names and checks the old one is forgotten.

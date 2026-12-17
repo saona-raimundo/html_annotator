@@ -14,6 +14,7 @@ use std::sync::Arc;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
+use super::written::{said, shown};
 use super::{Kind, Reply, Ui, View, icons, settings};
 
 /// How much of a quote an entry shows.
@@ -360,10 +361,7 @@ fn Entry(view: View, stop: Signal<bool>) -> impl IntoView {
             style=format!("--mark: {}", view.colour.shades()[0].css())
         >
             <blockquote>{clip(&view.excerpt, EXCERPT)}</blockquote>
-            {match &view.comment {
-                Some(comment) => view! { <p class="comment">{comment.clone()}</p> }.into_any(),
-                None => view! { <p class="comment plain">"Highlight"</p> }.into_any(),
-            }}
+            {said(&view)}
             <p class="meta">
                 // What it is about, when not text.
                 {match &view.kind {
@@ -463,7 +461,7 @@ pub fn Replies(replies: Vec<Reply>) -> impl IntoView {
                 let label = delete_label(ui, id.clone());
                 view! {
                     <li class="reply" data-id=id>
-                        <p class="comment">{reply.comment.clone()}</p>
+                        {shown(&reply.comment, "comment written")}
                         <p class="meta">
                             <span>{byline(&reply.creator, &reply.date)}</span>
                             <span class="actions">

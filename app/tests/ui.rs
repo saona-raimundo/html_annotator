@@ -785,9 +785,12 @@ async fn the_export_for_an_llm_marks_the_question_and_the_answer_is_pasted_back(
     replies[0]["body"]["value"] = serde_json::json!("Yes: the variance is $\\frac{1}{n}$.");
     let answer = format!("Here it is:\n```json\n{replies:#}\n```\n");
     assert!(paste_on(&host().body().unwrap(), &answer));
+    // In Markdown, as the export asks for: its formula is shown as one.
     until("the reply", || {
-        app.text(".sidebar")
-            .contains("Yes: the variance is $\\frac{1}{n}$.")
+        app.has(".sidebar .reply .comment math mfrac")
+            && app
+                .text(".sidebar .reply .comment")
+                .starts_with("Yes: the variance is ")
     })
     .await;
     until("the notice of the import", || {
@@ -3680,5 +3683,118 @@ async fn a_reply_whose_annotation_is_not_here_is_listed_apart_until_it_is() {
             .contains("Ana · 2026-12-16")
     );
     assert!(has_button(&app, ".sidebar .entry > .actions", "Reply"));
+    forget_everything();
+}
+
+// ----------------------------------------------------------- written texts
+
+#[wasm_bindgen_test]
+async fn a_comment_and_a_reply_in_markdown_are_shown_formatted() {
+    let app = mount().await;
+    let (window, document) = app.open("toy.html", DOCUMENT).await;
+    comment_on(
+        &app,
+        &window,
+        &document,
+        "alphabet",
+        "finite",
+        "Is it **finite**, as in $|A| < \\infty$?\nSee [the setup](https://example.org/setup).",
+    )
+    .await;
+    // In the sidebar: emphasis, a formula as MathML, the line break as
+    // typed, and a link that opens apart.
+    let comment = app.find(".sidebar .entry > .comment");
+    assert_eq!(
+        comment.get_attribute("data-format").as_deref(),
+        Some("markdown")
+    );
+    assert_eq!(app.text(".sidebar .entry .comment strong"), "finite");
+    assert_eq!(
+        app.find(".sidebar .entry .comment math")
+            .namespace_uri()
+            .as_deref(),
+        Some("http://www.w3.org/1998/Math/MathML")
+    );
+    assert!(app.has(".sidebar .entry .comment br"));
+    let link = app.find(".sidebar .entry .comment a");
+    assert_eq!(
+        link.get_attribute("href").as_deref(),
+        Some("https://example.org/setup")
+    );
+    assert_eq!(link.get_attribute("target").as_deref(), Some("_blank"));
+    // The popover shows it so too, and the editor as it was typed.
+    let (x, y) = centre_of(&document, "alphabet");
+    release(&document, x, y);
+    until("the popover", || app.has(".overlay.popover")).await;
+    assert_eq!(app.text(".overlay.popover .comment strong"), "finite");
+    app.press(".overlay.popover", "Edit");
+    until("the editor", || app.has(".overlay.editor textarea")).await;
+    let area: web_sys::HtmlTextAreaElement = app.find(".overlay.editor textarea").unchecked_into();
+    assert!(area.value().starts_with("Is it **finite**, as in $|A|"));
+    app.press(".overlay.editor", "Cancel");
+    until("no editor", || !app.has(".overlay.editor")).await;
+    // A reply, in Markdown too.
+    reply_in_sidebar(&app, "- yes\n- *and* no").await;
+    assert_eq!(app.count(".sidebar .reply .comment li"), 2);
+    assert_eq!(app.text(".sidebar .reply .comment li em"), "and");
+    forget_everything();
+}
+
+#[wasm_bindgen_test]
+async fn another_tool_s_texts_are_shown_with_their_purposes_and_its_html_safely() {
+    let app = mount().await;
+    app.open("toy.html", DOCUMENT).await;
+    let file = serde_json::json!([{
+        "id": "urn:uuid:another-tool",
+        "type": "Annotation",
+        "motivation": "questioning",
+        "body": [
+            {
+                "type": "TextualBody",
+                "format": "text/html",
+                "purpose": "commenting",
+                "value": "<p onclick=\"window.ran = 'onclick'\">Look <b>here</b>\
+                          <script>window.ran = 'script'</script>\
+                          <img src=\"https://example.invalid/pixel.png\" alt=\"a pixel\" \
+                          onerror=\"window.ran = 'onerror'\"></p>"
+            },
+            {
+                "type": "TextualBody",
+                "format": "text/markdown",
+                "purpose": "questioning",
+                "value": "Why *finite*?"
+            },
+            {"type": "TextualBody", "purpose": "tagging", "value": "alphabet"}
+        ],
+        "target": {
+            "source": "https://example.org/toy.html",
+            "selector": {"type": "TextQuoteSelector", "exact": "Let the alphabet be finite."}
+        }
+    }]);
+    import(&app, "another-tool.jsonld", &file.to_string());
+    until("the entry", || app.count(".sidebar .entry") == 1).await;
+    // Its HTML, through the allow-list: the bold kept, the script and the
+    // image's handler gone, the image a link by its description.
+    assert_eq!(app.text(".sidebar .entry > .comment b"), "here");
+    assert!(!app.has(".sidebar script, .sidebar img"));
+    assert!(
+        !app.find(".sidebar .entry > .comment p")
+            .has_attribute("onclick")
+    );
+    assert_eq!(app.text(".sidebar .entry > .comment .image"), "a pixel");
+    // Its question and its tag, each labelled, the question in Markdown.
+    assert_eq!(
+        texts(&app, ".sidebar .entry .purposed .purpose"),
+        ["Question", "Tag"]
+    );
+    assert_eq!(app.text(".sidebar .entry .purposed em"), "finite");
+    assert_eq!(
+        texts(&app, ".sidebar .entry .purposed .written"),
+        ["Why finite?", "alphabet"]
+    );
+    // Nothing of it ran.
+    sleep(Duration::from_millis(200)).await;
+    let ran = js_sys::Reflect::get(&web_sys::window().unwrap(), &"ran".into()).unwrap();
+    assert!(ran.is_undefined(), "{ran:?} ran");
     forget_everything();
 }

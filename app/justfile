@@ -24,13 +24,13 @@ check:
 	cargo fmt --check
 	cargo clippy --target wasm32-unknown-unknown --all-targets -- -D warnings
 
-# The browser tests (the DOM layer, the interface, the fixture corpus),
-# headless in Firefox and then Chrome
+# The browser tests (the DOM layer, the interface, the fixture corpus, the
+# texts as written), headless in Firefox and then Chrome
 #
 # Needs geckodriver and chromedriver on PATH. Without them, `just test-here`.
 test:
-	GECKODRIVER=geckodriver cargo test --target wasm32-unknown-unknown --test dom --test ui --test fixtures
-	CHROMEDRIVER=chromedriver cargo test --target wasm32-unknown-unknown --test dom --test ui --test fixtures
+	GECKODRIVER=geckodriver cargo test --target wasm32-unknown-unknown --test dom --test ui --test fixtures --test written
+	CHROMEDRIVER=chromedriver cargo test --target wasm32-unknown-unknown --test dom --test ui --test fixtures --test written
 
 # The service worker, headless in Firefox: the release build opens offline
 # once opened online, and a new build replaces the old in what it keeps
@@ -41,7 +41,7 @@ offline:
 	trunk build --release --public-url ./ --dist target/offline
 	GECKODRIVER="${GECKODRIVER:-geckodriver}" python3 tests/offline.py target/offline
 
-# One browser suite, `dom`, `ui` or `fixtures`, served at http://127.0.0.1:8000 for any
+# One browser suite, `dom`, `ui`, `fixtures` or `written`, served at http://127.0.0.1:8000 for any
 # browser to run
 #
 # Open the address, read the result, stop with Ctrl-C. Also how a browser

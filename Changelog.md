@@ -8,15 +8,6 @@ Also, we try to adhere to the [Conventional Commits specification](https://www.c
 
 ## [Unreleased]
 
-- Comments and replies are written in Markdown: a new one is a
-  `TextualBody` in `text/markdown` (RFC 7763), and one there already
-  keeps its format, so a plain comment from another tool stays plain.
-  `html_annotator::format` reads a body's format, and Markdown as this
-  tool reads it: CommonMark with tables, strikethrough and formulas
-  between dollars, through pulldown-cmark. The Markdown export writes a
-  Markdown comment as it was written, but for its raw HTML, written as
-  text, and a code fence it leaves open, closed, so that neither runs
-  on into the rest of the export.
 - Fixed: the service worker kept the page of its author's site, which
   the app's page links to and which GitHub Pages serves from the same
   origin. It now keeps, and answers, only what lies under the app's own
@@ -26,6 +17,26 @@ Also, we try to adhere to the [Conventional Commits specification](https://www.c
   push to main: `checks.yml` calls `pages.yml` after its other jobs,
   where `pages.yml` ran on every push, failing checks or not. It still
   runs by hand, from the Actions tab, to publish main again.
+- Comments and replies are written in Markdown: a new one is a
+  `TextualBody` in `text/markdown` (RFC 7763), and one there already
+  keeps its format, so a plain comment from another tool stays plain.
+  `html_annotator::format` reads a body's format, and Markdown as this
+  tool reads it: CommonMark with tables, strikethrough and formulas
+  between dollars, through pulldown-cmark. The Markdown export writes a
+  Markdown comment as it was written, but for its raw HTML, written as
+  text, and a code fence it leaves open, closed, so that neither runs
+  on into the rest of the export.
+- The app shows comments and replies as they are written, in the sidebar,
+  the popover and the threads: Markdown built into the page node by node,
+  never through a string of HTML, with formulas as MathML through
+  math-core. Raw HTML shows as text and a line break as typed; links go to
+  the web and to mail only, in a new tab; an image is never loaded but
+  linked to by its description; a formula that cannot be read shows as its
+  TeX, the reason as its tip. Another tool's `text/html` comment is shown
+  through allow-lists, and its texts with other purposes, a question or a
+  tag, labelled with them. The replies an LLM writes, in Markdown, show
+  their formulas. A new browser suite, `app/tests/written.rs`, runs with
+  the others in `just test` and in CI.
 
 ## [0.1.0] - 2026-12-17
 

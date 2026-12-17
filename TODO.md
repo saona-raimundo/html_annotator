@@ -281,7 +281,33 @@ Plan:
   threads; a paste; each refusal of the guard; the template in
   `tests/schemas.rs`.
 
-## Later: formatted comments and replies
+## 5. Formatted comments and replies
+
+**Done** (see the Changelog). What was settled:
+
+- Writing: every new comment and reply is Markdown, `text/markdown`. One
+  that is there already keeps its format when edited, so another tool's
+  plain comment, or a `bodyValue` (§3.2.5), stays plain.
+- Showing: pulldown-cmark reads CommonMark with tables, strikethrough and
+  formulas between dollars, and the app builds each event into the page
+  as the element it means, never through a string of HTML. Raw HTML shows
+  as text, a line break as typed, a heading as a line in bold. Links go
+  only to `http`, `https` and `mailto`, in a new tab; images are never
+  loaded, but linked to by their description. math-core turns formulas
+  into MathML, copied through an allow-list; one it cannot read shows as
+  its TeX, with the reason as its tip. In the sidebar, the popover and
+  the replies; the editor stays a plain text field.
+- Reading: other tools' `text/html` goes through the same allow-lists.
+- The Markdown export: a Markdown comment as written, but for its raw
+  HTML, written as text, and a code fence it leaves open, closed; a plain
+  one as before, escaped.
+- Other purposes: a text whose purpose is another motivation shows,
+  labelled with it, "Question" or "Tag" say.
+- pulldown-cmark is in the core as well, for the export, which must know
+  where a comment's blocks end; math-core, which needs Rust 1.96, is in
+  the app alone.
+
+The plan, as it was:
 
 Comments and replies are plain text, `text/plain`. LLMs, and many readers,
 write Markdown with formulas in TeX, whose `**` and `$` then show as typed.

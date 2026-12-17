@@ -1,6 +1,6 @@
 # HTML annotator: specification and plan
 
-*Draft, 2026-10-11; revised 2026-12-13 after a conformance review against the W3C Recommendation and narrowing math to MathML, 2026-12-14 after the first review, so that part of a formula can be quoted, and 2026-12-15 to 2026-12-17 for version 0.1.0, which settles the open decisions, takes in the stretch goals and adds undo and redo (F8), colours (F9), keyboard and touch (F10), comments on an element or the whole document (F11), replies (F12) and an export for an LLM (F13).*
+*Draft, 2026-10-11; revised 2026-12-13 after a conformance review against the W3C Recommendation and narrowing math to MathML, 2026-12-14 after the first review, so that part of a formula can be quoted, and 2026-12-15 to 2026-12-17 for version 0.1.0, which settles the open decisions, takes in the stretch goals and adds undo and redo (F8), colours (F9), keyboard and touch (F10), comments on an element or the whole document (F11), replies (F12) and an export for an LLM (F13); and after 0.1.0, for comments and replies in Markdown with formulas.*
 
 ## Summary
 
@@ -55,7 +55,7 @@ Not in v1: real-time collaboration, PDF or image targets, annotation tags, and a
   "body": {
     "type": "TextualBody",
     "value": "Is this bound tight? The example in §3 suggests otherwise.",
-    "format": "text/plain",
+    "format": "text/markdown",
     "purpose": "commenting",
     "creator": "urn:uuid:0b6f3c1e-7a42-4f0e-9d4b-5c2e8a1f9e37",
     "created": "2026-10-11T14:02:11Z"
@@ -81,7 +81,7 @@ The fields are filled as follows:
 
 - **`id`** is a `urn:uuid` (v4), a valid IRI that needs no server.
 - **`motivation`** is `commenting` when there is a body and `highlighting` when there isn't. A plain highlight has no `body`.
-- **`body`** is a single `TextualBody` with `text/plain`. Markdown in comments can come later via `format: text/markdown` without changing the model.
+- **`body`** is a single `TextualBody` in Markdown, `text/markdown` (RFC 7763): CommonMark with tables, strikethrough and formulas in TeX between dollars, shown formatted. Until 0.1.0 it was `text/plain`; a comment keeps its format when edited, so a plain one, ours or another tool's, stays plain. Another tool's `text/html` is shown through an allow-list, and a textual body with another purpose, `questioning` or `tagging` say (§3.3.5), is shown labelled with it.
 - **`creator`** comes from a “Your name” setting kept in `localStorage`. Its `id` is an IRI the user supplies (such as an ORCID) or a `urn:uuid` generated once per browser profile, since an Agent SHOULD have an IRI. The REC says Annotation and Body SHOULD each have exactly one `creator` and one `created`, so the body repeats them. An empty name omits `creator`, which the REC permits.
 - **`generator`** (MAY) names the tool as a `Software` agent, which helps when debugging files from collaborators.
 - **Timestamps** are `xsd:dateTime` in UTC with a trailing `Z`, as the REC requires.
@@ -148,7 +148,7 @@ A reply is an annotation of its own whose motivation is `replying` (§3.3.5) and
   "body": {
     "type": "TextualBody",
     "value": "It is: the example in §3 has a constant factor.",
-    "format": "text/plain",
+    "format": "text/markdown",
     "purpose": "replying",
     "creator": "urn:uuid:3e1f2d4c-5b6a-4789-8a0b-1c2d3e4f5a6b",
     "created": "2026-12-16T09:30:00Z"

@@ -12,6 +12,10 @@ page.
 - **Select** text: a small menu offers two icons, a speech bubble to
   comment, which opens an editor, and a highlighter for a plain highlight;
   their tips say which. An empty comment saves a plain highlight too (F2).
+- **Write in Markdown**, with formulas in TeX between dollars, `$…$` in a
+  line and `$$…$$` displayed: comments and replies are shown formatted,
+  their formulas as formulas. Another tool's comments in HTML are shown
+  too, safely, and their tags and questions labelled as such.
 - **Click** a highlight: a popover lists every annotation at that point, each
   with *Edit*, which changes its comment and its colour, and *Delete*.
   Delete asks once more before it deletes (F3). Where annotations overlap,
@@ -85,7 +89,8 @@ just build      # release bundle into ../docs, as CI will publish it
   `sidebar.rs` the list; `files.rs` export, import and what this browser
   keeps; `incoming.rs` what comes in, files picked or dropped and dropped
   folders; `settings.rs` the bar's two menus, who you are and the
-  settings; `icons.rs` the bar's icons.
+  settings; `icons.rs` the bar's icons; `written.rs` comments and replies
+  as they are written, Markdown with formulas, HTML or plain text.
 - `src/main.rs`: starts the interface.
 - `tests/dom.rs`: the DOM layer in a real browser, under wasm-bindgen-test.
 - `tests/ui.rs`: the interface, mounted whole and driven as a reader would:
@@ -93,12 +98,14 @@ just build      # release bundle into ../docs, as CI will publish it
   buttons.
 - `tests/fixtures.rs`: the corpus of `../tests`, every rendering against its
   `expected.json`; `build.rs` lists it.
+- `tests/written.rs`: comments as they are written, rendered in a real
+  browser: Markdown, formulas, and HTML through the allow-lists.
 - `assets/`: the stylesheet.
 - `../docs`: build output, git-ignored.
 
 ### Testing in browsers
 
-`tests/dom.rs`, `tests/ui.rs` and `tests/fixtures.rs` run in a browser, through `wasm-bindgen-test-runner`, which
+`tests/dom.rs`, `tests/ui.rs`, `tests/fixtures.rs` and `tests/written.rs` run in a browser, through `wasm-bindgen-test-runner`, which
 `.cargo/config.toml` names as the runner for the wasm target. It has to be
 the version of wasm-bindgen in `Cargo.lock`, which `just setup` installs.
 `just test` needs `geckodriver` and `chromedriver` on the PATH. Without them,
@@ -476,6 +483,34 @@ the app's floor rather than the core's.
   imports it as a file would be, in one step to undo, from the first fenced
   code block in it. With no document open, the app says to open one first.
   A paste in a text field is the field's.
+- **Comments and replies are Markdown, built into the page node by node.**
+  A new one is `text/markdown`, and is shown formatted in the sidebar, the
+  popover and the replies, as the core reads Markdown: CommonMark with
+  tables, strikethrough and formulas in TeX between dollars. The editor
+  stays a plain text field, which shows what was typed. Nothing goes
+  through a string of HTML: each event of the parser becomes the element
+  it means, made by the app. Raw HTML in a comment shows as text; a line
+  break shows as typed, as in a chat; a heading is a line in bold, so that
+  the page's own headings stay the page's. Links go only to `http`,
+  `https` and `mailto` addresses, and open in a new tab, telling it
+  nothing of the app; an image is never loaded, but linked to by its
+  description. Formulas become MathML Core through math-core, which
+  browsers lay out themselves; one it cannot read shows as its TeX, the
+  reason as its tip.
+- **What is written in HTML passes through allow-lists.** math-core's
+  MathML, and another tool's `text/html` body, are read by DOMParser into
+  a document of their own, which runs no script and loads nothing, and
+  only the elements and attributes the lists name are copied out of it:
+  no handlers, ids, classes or `style` on HTML, no link but to the web or
+  to mail, scripts, styles, frames and the like dropped whole, and what
+  else is unknown giving its text. On MathML, `style` keeps the alignment,
+  padding, lines and colour math-core writes for tables and `\color`,
+  with no parenthesis, and so no `url()`. A plain comment, another
+  tool's or a `bodyValue`, keeps its lines as typed, and stays plain when
+  edited. A text with another purpose than a comment, a tag or a
+  question, is shown labelled with it. The texts are put in by a Leptos
+  directive, which runs again when Leptos rebuilds an entry in place: it
+  replaces what was there.
 - **Only the instructions for an LLM are the reader's to rewrite.** The
   document, the threads and the replies to fill in are written around them
   as they are, since the import depends on them. The default, in English,

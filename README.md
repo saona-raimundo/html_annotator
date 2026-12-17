@@ -21,6 +21,10 @@ server and no account, and once opened works offline too.
   can also be dropped anywhere on the page.
 - **Select** text: a small menu offers a speech bubble to write a comment,
   and a highlighter for a plain highlight.
+- **Write in Markdown**, with formulas in TeX between dollars, `$…$` and
+  `$$…$$`: comments and replies are shown formatted, their formulas as
+  formulas. Another tool's comments in HTML show too, safely, and its
+  tags and questions labelled as such.
 - **Click** a highlight to read what was said there, and to edit it, its
   colour included, or delete it. Where annotations overlap, the highlight
   is darker, so that a word annotated inside an annotated paragraph still

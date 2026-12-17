@@ -18,6 +18,7 @@ mod overlays;
 mod picker;
 mod settings;
 mod sidebar;
+pub mod written;
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -37,6 +38,7 @@ use web_sys::{Document, HtmlIFrameElement, Window};
 
 use crate::dom::{self, Layer, Listener, Page, Painter, Rect, Watcher};
 pub use settings::Settings;
+use written::Written;
 
 /// The bundled sample: the Quarto fixture of the test corpus.
 const SAMPLE: &str = "samples/quarto-1.8.27.html";
@@ -106,7 +108,10 @@ pub struct View {
     pub heading: Option<String>,
     /// The quoted text as it reads, formulas as rendered.
     pub excerpt: String,
-    pub comment: Option<String>,
+    pub comment: Option<Written>,
+    /// Its texts meant as something else than a comment, a tag or a
+    /// question say, each with what it is meant as.
+    pub purposed: Vec<Purposed>,
     pub creator: Option<String>,
     /// UTC date of its last change.
     pub date: Option<String>,
@@ -120,11 +125,46 @@ pub struct View {
     pub replies: Vec<Reply>,
 }
 
+/// A text meant as something else than a comment, as the interface shows
+/// it: labelled with what it is meant as.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Purposed {
+    /// What it is meant as, "Tag" or "Question" say, from its purposes
+    /// (§3.3.5).
+    pub label: String,
+    pub text: Written,
+}
+
+/// A label for a text meant as `purposes`: each a word of the model's
+/// (§3.3.5) as a reader says it, or as it is written when it is not one.
+pub fn purpose_label(purposes: &[&str]) -> String {
+    purposes
+        .iter()
+        .map(|purpose| match *purpose {
+            "assessing" => "Assessment",
+            "bookmarking" => "Bookmark",
+            "classifying" => "Classification",
+            "commenting" => "Comment",
+            "describing" => "Description",
+            "editing" => "Edit",
+            "highlighting" => "Highlight",
+            "identifying" => "Identification",
+            "linking" => "Link",
+            "moderating" => "Moderation",
+            "questioning" => "Question",
+            "replying" => "Reply",
+            "tagging" => "Tag",
+            other => other,
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// A reply, as its thread shows it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reply {
     pub id: String,
-    pub comment: String,
+    pub comment: Written,
     pub creator: Option<String>,
     /// UTC date of its last change.
     pub date: Option<String>,
@@ -219,7 +259,15 @@ impl View {
                     .text(&reading.projection, heading, Math::Rendered)
             }),
             excerpt,
-            comment: annotation.comment().map(str::to_string),
+            comment: annotation.comment_text().map(Written::from),
+            purposed: annotation
+                .purposed_texts()
+                .filter(|(_, text)| !text.value.trim().is_empty())
+                .map(|(purposes, text)| Purposed {
+                    label: purpose_label(&purposes),
+                    text: text.into(),
+                })
+                .collect(),
             creator: annotation.creator_name().map(str::to_string),
             date: annotation.last_change().and_then(html_annotator::date),
             other_version: !placed.on_this_document,
@@ -238,7 +286,10 @@ impl View {
                 .iter()
                 .map(|reply| Reply {
                     id: reply.id.clone(),
-                    comment: reply.comment().unwrap_or_default().to_string(),
+                    comment: reply.comment_text().map(Written::from).unwrap_or(Written {
+                        value: String::new(),
+                        format: html_annotator::Format::Plain,
+                    }),
                     creator: reply.creator_name().map(str::to_string),
                     date: reply.last_change().and_then(html_annotator::date),
                 })

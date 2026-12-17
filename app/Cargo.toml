@@ -28,6 +28,10 @@ wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 console_error_panic_hook = "0.1"
+# Formulas in comments, `$…$` and `$$…$$`, as MathML Core, which browsers
+# lay out themselves. It needs Rust 1.96, so it is here rather than in the
+# core, whose MSRV is 1.86.
+math-core = "0.9"
 
 # Leptos enables some of these already; listed so a change upstream cannot
 # silently remove one out from under us.
@@ -45,6 +49,7 @@ features = [
     "DataTransferItem",
     "DataTransferItemList",
     "Document",
+    "DocumentFragment",
     "DocumentType",
     "DomParser",
     "DomRect",
