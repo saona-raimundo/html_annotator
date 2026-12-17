@@ -206,6 +206,7 @@ What is where:
   - `collection.rs`, `merge.rs`, `ni.rs`, `time.rs`: export and import,
     merging by `id`, `ni:///sha-256;` IRIs, timestamps.
   - `markdown.rs`: the human-readable export.
+  - `llm.rs`: the export for an LLM, and its answer read back.
   - `embed.rs` and `folder.rs`: annotations carried inside the HTML, and a
     document's references resolved to the files of its folder.
 - `app/`: the web app (Leptos and trunk), a crate and workspace of its own.
@@ -215,7 +216,8 @@ What is where:
   `katex`, `mathjax3`, `mathjax4` for math drawn by scripts), checked in
   browsers by `app/tests/fixtures.rs`; and `w3c/`, the Recommendation's
   examples (`tests/w3c.rs`) and the W3C's conformance schemas
-  (`tests/schemas.rs`). See [tests/README.md](tests/README.md).
+  (`tests/schemas.rs`); and `llm/`, questions put to real models and the
+  answers they gave. See [tests/README.md](tests/README.md).
 - `escalations/`: upstream bugs found along the way, each with a minimal
   reproduction.
 

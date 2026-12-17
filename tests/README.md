@@ -61,3 +61,12 @@ the model by `tests/w3c.rs`, and `w3c/annotation-tests/`, the W3C's
 conformance schemas, against which `tests/schemas.rs` validates every file
 this crate writes. Both are unmodified copies; their READMEs say where from
 and under which licence.
+
+## Questions for an LLM
+
+`llm/` holds questions on the Quarto sample, written as W3C annotations,
+the app's export of them for an LLM, and the answers real models gave.
+`tests/schemas.rs` checks the questions against the W3C's schemas, and
+imports each answer back as replies under the threads it was asked about.
+[llm/README.md](llm/README.md) says how to run a model, what each question
+tries, and how each model did.
