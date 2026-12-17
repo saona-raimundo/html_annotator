@@ -330,6 +330,181 @@ Recommendation's own example of a textual body, Example 5, is HTML,
   `replying` is read as the comment today, so another tool's question
   shows without its words.
 
+## 6. Browser extension
+
+An add-on, for Firefox and then Chrome, that brings a page to the app in
+one click: a web page, captured as it is shown, or an HTML file open in a
+tab, such as one saved with its annotations. It hands them to the hosted
+app rather than carrying the app in it, so that the app keeps being
+updated on its own, as now, and the add-on stays small: it captures and
+hands over, nothing more.
+
+**W3C: yes**, natively, and better than a local file. A captured page is
+the Recommendation's own Example 31: the target's `source` is the page's
+address, an External Web Resource as §3.2.1 has it, so the departure made
+for local files, an `ni:` IRI as `source`, does not arise. Its `state` is
+a `TimeState` (§4.3.1) whose `sourceDate` is the time of the capture and
+whose `cached` links to the copy the selectors were made on: the
+snapshot, named by its `ni:` IRI as files are now, so that the app tells
+that copy from another capture of the same page, as it tells versions of
+a file apart today. The core keeps a `cached` it reads, but writes none
+yet; the suite checks it as a URI (`4.3.1-timeStateValid`, and
+`cachedPropertyFound` in `definitions/specificResource.json`).
+
+**The capture: [freeze-dry](https://github.com/WebMemex/freeze-dry)**, a
+library made for this, in the public domain (Unlicense), one of this
+project's licences. It takes the page as it is shown, after its scripts
+ran, so formulas are already laid out; inlines its stylesheets, images,
+fonts and frames as `data:` URLs; removes scripts, `on…` handlers and
+`javascript:` links; and records where and when it was captured, as
+Memento metadata (RFC 7089): `<link rel="original">` and
+`<meta http-equiv="Memento-Datetime">`. It is published for bundlers
+alone, as CommonJS modules on npm that need PostCSS and more: the
+single-file builds its Readme links to are no longer online. So the
+add-on has a build: npm and a bundler, esbuild say, make one script of
+it, with versions pinned by a lock file, and Mozilla's review receives
+our sources and the commands that rebuild that script identically, as
+its default reviewer setup, with Node and npm, expects. What we need done
+differently goes through its options, in the add-on's own script, rather
+than a variant of it: `fetchResource` fetches each subresource, and
+`dryResource`, called on the page and on each subresource, may do more
+around the default drying, with both the copy (`doc`) and the live page
+(`originalDoc`) at hand. Its default Content-Security-Policy for the
+snapshot allows inline styles, which the app's highlights need in its
+frame; one of ours must too. Its limits:
+
+- no canvas drawings (a TODO of its own), no shadow DOM, and no style a
+  script inserted through the CSSOM: it copies the page with `cloneNode`,
+  and a `<style>` by its text. Our `dryResource` could fill in the
+  drawings and the styles from the live page, should reports need them;
+- images that load only once scrolled to may be missing;
+- no release since 1.0.0, in September 2022: its API will not move, and
+  its licence would let us carry a fixed copy.
+
+Static reports, Quarto's among them, should come through whole, but for
+widgets that draw on a canvas.
+
+Decided:
+
+- The address names the page, and the state its version, as the model
+  has it (§3.2.1, §4.3.1). So the autosave keeps a captured page's
+  annotations under its address, not under the snapshot's hash, which
+  differs with every capture, if only in its `Memento-Datetime`: a later
+  capture of the page opens with the annotations made on earlier ones.
+  Those whose state names another capture are found again by their
+  quotes and marked as made on another version. The core, which today
+  flags another version by `source` alone, compares `cached` too.
+
+The plan:
+
+1. **The app knows a captured page.** A document with freeze-dry's
+   metadata is annotated as the page it was captured from: its `source`
+   is its canonical URL when it declares one, as now, or else its
+   original address; its `sourceDate` is the time of the capture; its
+   `cached` is the snapshot's `ni:` IRI. Of use on its own: a page
+   freeze-dried by any tool and opened from disk is annotated as itself.
+   The core writes `cached`, and `tests/schemas.rs` validates a captured
+   page's annotation. The autosave keeps a captured page's annotations
+   under its address, and the core flags those made on another capture.
+2. **The app takes a page from the add-on.** All the contract between
+   them: the app's page says it is ready, and the add-on sends it a
+   document and its name in a versioned message, by `window.postMessage`;
+   the app opens it as it opens a file. It heeds only messages from its
+   own window, never from the document's frame. Documented in
+   `app/README.md`, so that the app keeps the contract as it changes.
+3. **The add-on, for Firefox**, in `addon/`, with Manifest V3, built,
+   linted and run with Mozilla's `web-ext`: a toolbar button that, on a
+   web page, freeze-dries the page in a content script, its subresources
+   fetched by the background script through freeze-dry's
+   `fetchResource`, since the background may fetch across origins where
+   the page may not; then opens the app in a new tab and hands the
+   snapshot over through a script it injects there. The app's address is
+   the hosted app's, or a local build's in tests. A page that carries its
+   own annotations keeps them: since freeze-dry removes every `<script>`,
+   our `dryResource` takes the `html-annotator` block of *Save with
+   annotations* out of the copy, runs the default drying, and puts the
+   block back.
+4. **An HTML file open in a tab** (`file://`), such as one saved with its
+   annotations, goes over as it is, not freeze-dried: the app names it by
+   its hash, as a file opened from disk, where a capture would name a
+   `file://` address. The reader allows it once: *Access local files on
+   your computer* in Firefox (153 and later), *Allow access to file URLs*
+   in Chrome.
+5. **Chrome**: the same add-on, with a service worker as its background.
+6. **Publishing**: on addons.mozilla.org, which signs it, with each
+   version's sources and build commands; then on the Chrome Web Store.
+   Versioned apart from the app.
+
+Tests:
+
+- in the core, `cached` written and read back, validated in
+  `tests/schemas.rs`, and an annotation whose `cached` names another
+  capture of the page flagged as made on another version;
+- in the app's browser suites, a fixture with freeze-dry's metadata opens
+  with the `source` and the state above; a page captured twice opens
+  the second time with the annotations kept from the first; and the
+  message opens a document, while one from the frame is ignored;
+- for the add-on, `web-ext lint` in CI, and a run in Firefox over
+  WebDriver, which installs a temporary add-on, as `tests/offline.py`
+  drives the app: a local page with an image from another local origin,
+  captured, opens in the app with the image inlined, and one with an
+  `html-annotator` block opens with its annotations.
+
+Before the add-on's first line:
+
+- Its ID, which Manifest V3 needs for signing and Mozilla does not
+  assign, and which cannot change once published, such as
+  `html-annotator@saona-raimundo.github.io`; and its name.
+- An icon: the app has none, not even a favicon. Firefox takes SVG;
+  Chrome wants PNG.
+- Node.js in the development container, which has none, for npm, the
+  bundler and `web-ext`; CI has it.
+
+To settle on the way:
+
+- Which sites the add-on may read. The page itself needs nothing asked
+  at install: a click on the button gives the add-on that tab
+  (`activeTab`). The app's address is asked at install, to hand pages
+  over. A page's files on other sites, fonts and images from a CDN,
+  need more: all sites, asked at install, or each page's sites when it
+  is captured. The reader may withdraw any of them at any time in
+  Firefox, so the add-on checks before each capture.
+- What the add-on declares it collects, which new add-ons must since
+  November 2025, and Firefox 140. Mozilla counts the data an add-on
+  sends out of itself to be stored or processed, so a page handed to
+  the app is website content (`websiteContent`) by the letter, though
+  it never leaves the browser, and the install prompt says so. Or
+  `none`, if Mozilla's reviewers read it otherwise.
+- How a test presses the toolbar button: a keyboard shortcut for it, if
+  WebDriver can press one, or a hook for tests.
+- Whether a file that declares a canonical URL, its `source`, is kept
+  under that address too, by the same reasoning. Today it is kept under
+  its hash, so a recompiled report opens without the annotations kept
+  for the last one, and a capture of the published page does not share
+  the local file's.
+- An HTML file from a tab reaches the add-on as the browser parsed it,
+  probably not as its bytes, so its hash is not the one its saved
+  annotations name: they would anchor by their quotes, but be marked as
+  made on another version, unless the app matched such a file by its
+  text.
+
+**Later, if freeze-dry falls short in practice: SingleFile, when it is
+installed.** Since July 2026 (in 1.47.1, current in December), SingleFile
+answers another add-on's `capture-page` message: once the reader has
+approved that add-on in its options, it captures the tab without showing
+anything and returns the HTML. The add-on would contain none of
+SingleFile's code, so SingleFile's AGPL would not reach it. The API is
+new; its reference is SingleFile's source
+(`src/core/bg/external-messages.js`). The app would then read
+SingleFile's header too, the comment with `url:` and `saved date:` that
+begins the pages it saves, which pages saved with SingleFile directly
+already carry. Bundling SingleFile's own library instead would make the
+add-on AGPL-3.0, though not the app.
+
+**Not planned: annotating a page in place**, as Hypothesis does: the
+interface would be injected into every site, with the site's styles and
+scripts in its way. Capturing first fits the app as it is.
+
 ## Not planned: suggested edits
 
 **Not planned.** A suggestion to replace, add or remove words would be a
