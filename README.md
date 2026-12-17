@@ -10,6 +10,8 @@ message, or inside the HTML file itself.
 Nothing is uploaded: the app runs as WebAssembly on your machine, needs no
 server and no account, and once opened works offline too.
 
+**⚠ Notice:** This is an AI-coder project, i.e.: the AI is the main coder, while I am the tester and guide the development direction.
+
 ## What you can do
 
 - **Open** a document with **+** in the bar. *Files…* takes HTML documents
