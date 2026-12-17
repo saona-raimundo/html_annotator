@@ -1,11 +1,11 @@
 // The service worker of HTML annotator: once the app has been opened
 // online, it opens offline too.
 //
-// Network first, for every request of this origin: online, each load is as
-// fresh as without a worker, so a deploy or a rebuild shows at once and
-// nothing is ever stuck in a cache. Every good response is kept, and
-// offline the kept copy answers. The app's shell (the page, its script, its
-// WebAssembly, its stylesheet) is kept on install already: the first
+// Network first, for every request under the app's own path: online, each
+// load is as fresh as without a worker, so a deploy or a rebuild shows at
+// once and nothing is ever stuck in a cache. Every good response is kept,
+// and offline the kept copy answers. The app's shell (the page, its script,
+// its WebAssembly, its stylesheet) is kept on install already: the first
 // visit's own requests come before the worker controls the page. It is read
 // from the page itself, since trunk names the script and the WebAssembly by
 // their hash.
@@ -13,7 +13,8 @@
 // Documents never pass through here: they are read from disk and shown
 // through `srcdoc` and `blob:` URLs. Requests to other origins, which only
 // a document's own scripts and styles make, pass untouched, and nothing of
-// theirs is kept.
+// theirs is kept; so do requests outside the app's path on its own origin,
+// which on GitHub Pages is shared with every other site of its owner.
 
 const CACHE = "html-annotator-1";
 
@@ -39,7 +40,7 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
     const request = event.request;
-    if (request.method !== "GET" || new URL(request.url).origin !== self.location.origin) {
+    if (request.method !== "GET" || !ours(request.url)) {
         return;
     }
     event.respondWith(networkFirst(request));
@@ -81,8 +82,15 @@ async function keepShell() {
     await Promise.allSettled(shell.map((url) => cache.add(url)));
 }
 
-/// The files of this origin `page` loads: its attributes', and the paths
-/// trunk's loader imports.
+/// Whether `url` is under the app's own path: the only requests this
+/// worker answers, and the only responses it keeps.
+function ours(url) {
+    return String(url).startsWith(self.registration.scope);
+}
+
+/// The files of the app's own path `page` loads: its attributes', and the
+/// paths trunk's loader imports. A link elsewhere, such as the author's
+/// site, which on GitHub Pages shares the app's origin, is not the app's.
 function shellOf(page) {
     const found = new Set();
     for (const match of page.matchAll(/(?:href|src)="([^"#]+)"/g)) {
@@ -93,7 +101,7 @@ function shellOf(page) {
     }
     return [...found]
         .map((url) => new URL(url, self.registration.scope))
-        .filter((url) => url.origin === self.location.origin)
+        .filter(ours)
         .map(String);
 }
 

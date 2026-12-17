@@ -467,8 +467,10 @@ the app's floor rather than the core's.
   page, since trunk names the script and WebAssembly by their hash and the
   first visit's own requests come before the worker controls the page.
   Each fresh page drops the script and WebAssembly of builds it no longer
-  loads. Other origins pass untouched and are never kept, and documents
-  never pass through at all: they arrive by `srcdoc` and `blob:` URLs.
+  loads. Other origins pass untouched and are never kept, and so do other
+  paths of the app's own origin, which on GitHub Pages every other site of
+  its owner shares. Documents never pass through at all: they arrive by
+  `srcdoc` and `blob:` URLs.
 - **A model's answer is pasted, not opened.** It comes back as text in a
   chat, so Ctrl+V outside a text field, in the app or in the document,
   imports it as a file would be, in one step to undo, from the first fenced

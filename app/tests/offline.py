@@ -11,7 +11,8 @@ naming the driver, as for the wasm-bindgen tests. DIST is a release build;
 library: the browser is driven over WebDriver's HTTP protocol, and the app
 is served from here with `Cache-Control: no-cache`, so that every visit sees
 the build being served, as a visit after a deploy does once HTTP caches let
-go of the old page.
+go of the old page. It is served under a path of its own, as on GitHub
+Pages, where other sites share its origin.
 """
 
 import functools
@@ -177,10 +178,27 @@ def rebuilt(dist, into, new):
     return into
 
 
+def linking_outside(dist):
+    """`dist`, its page linking to the root of its origin too, as the app's
+    page links to its author's site, which GitHub Pages serves from the same
+    origin."""
+    page = dist / "index.html"
+    text = page.read_text()
+    if "</head>" not in text:
+        raise Failure("the page has no </head> to add a link before")
+    page.write_text(text.replace("</head>", '<link rel="author" href="/"></head>', 1))
+    return dist
+
+
+# Where the app is served: under a path of its own, as GitHub Pages serves a
+# project's site, on an origin it shares with other sites.
+PATH = "/html_annotator/"
+
+
 def main():
     source = Path(sys.argv[1]).resolve()
     port = free_port()
-    app = f"http://127.0.0.1:{port}/"
+    app = f"http://127.0.0.1:{port}{PATH}"
     browser = None
     first = tempfile.TemporaryDirectory()
     try:
@@ -188,15 +206,21 @@ def main():
         # Trunk writes a build's hash in hex with no leading zeros, so one
         # in sixteen has fewer than sixteen digits: the build served first
         # here has fifteen, and the deploy must still forget it.
-        dist = rebuilt(source, Path(first.name), "123456789abcdef")
+        dist = rebuilt(source, Path(first.name) / PATH.strip("/"), "123456789abcdef")
+        linking_outside(dist)
         script, module = built(dist)
-        server = Server(dist, port)
+        server = Server(first.name, port)
         browser.go(app)
         found = browser.run(KEPT)
+        kept = set(found.get("kept", []))
         expect(found.get("controlled"), "the worker controls the page once it is installed")
         expect(
-            {"/", "/assets/style.css", f"/{script}", f"/{module}"} <= set(found.get("kept", [])),
+            {PATH, f"{PATH}assets/style.css", f"{PATH}{script}", f"{PATH}{module}"} <= kept,
             f"it keeps the page, its stylesheet, {script} and {module}",
+        )
+        expect(
+            all(path.startswith(PATH) for path in kept),
+            "and nothing outside its own path, such as the root its page links to",
         )
         server.stop()
         try:
@@ -208,17 +232,17 @@ def main():
         expect(browser.run(STARTED), "with the server gone, the app starts from what was kept")
 
         with tempfile.TemporaryDirectory() as other:
-            next_build = rebuilt(dist, Path(other), "0123456789abcdef")
-            server = Server(next_build, port)
+            next_build = rebuilt(dist, Path(other) / PATH.strip("/"), "0123456789abcdef")
+            server = Server(other, port)
             browser.go(app)
             kept = set(browser.run(KEPT).get("kept", []))
             new_script, new_module = built(next_build)
             expect(
-                {f"/{new_script}", f"/{new_module}"} <= kept,
+                {f"{PATH}{new_script}", f"{PATH}{new_module}"} <= kept,
                 "after a deploy, it keeps the new build's script and WebAssembly",
             )
             expect(
-                not {f"/{script}", f"/{module}"} & kept,
+                not {f"{PATH}{script}", f"{PATH}{module}"} & kept,
                 "and forgets the old build's",
             )
             server.stop()

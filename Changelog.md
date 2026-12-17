@@ -8,6 +8,12 @@ Also, we try to adhere to the [Conventional Commits specification](https://www.c
 
 ## [Unreleased]
 
+- Fixed: the service worker kept the page of its author's site, which
+  the app's page links to and which GitHub Pages serves from the same
+  origin. It now keeps, and answers, only what lies under the app's own
+  path. The offline check serves the app under a path of its own, as
+  Pages does, beside a page its page links to.
+
 ## [0.1.0] - 2026-12-17
 
 The first version: everything in the specification, its stretch goals,
