@@ -24,6 +24,11 @@ jobs:
       # tests/schemas.rs, every file the crate writes against the W3C's own
       # conformance schemas.
       - run: cargo test
+      # The documentation as docs.rs builds it, with rustdoc's warnings as
+      # errors: a link to a private item, or to nothing, is broken there.
+      - run: cargo doc --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
 
   # The declared rust-version is a promise; check it holds rather than
   # discovering otherwise from a bug report.

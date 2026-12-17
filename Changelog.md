@@ -304,6 +304,9 @@ as they were built.
   - Fixed: an interface test failed in Chrome under WebDriver, where a page is
     780 pixels wide: it dragged the sidebar to 500 pixels, more than such a
     window leaves it. It now drags halfway to the widest the window allows.
+  - Fixed: the documentation of `Colour::shades` linked two private
+    constants, which docs.rs cannot show. CI now builds the documentation
+    with rustdoc's warnings as errors.
 - The phase 0 spike in `app/`, with its findings in `app/README.md`. The
   interface replaced it in phase 3.
 - The first fixture family, `tests/quarto`, from phase 0.

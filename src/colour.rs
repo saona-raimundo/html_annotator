@@ -94,8 +94,8 @@ impl Colour {
     ///
     /// The first is as light as the yellow of the first highlights, or, for
     /// a hue that would be too pale for its colour to show at that
-    /// lightness, as light as gives it [`LEAST_CHROMA`]. Each next one is
-    /// darker by a contrast of [`STEP`], WCAG's measure, so that a word
+    /// lightness, as light as gives it a chroma of 0.075 in OKLCH. Each next
+    /// one is darker by a contrast of 1.33, WCAG's measure, so that a word
     /// annotated inside an annotated paragraph is seen at a glance; black
     /// text stays readable on the last.
     pub fn shades(self) -> [Paint; SHADES] {
