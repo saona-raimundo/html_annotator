@@ -105,3 +105,14 @@ jobs:
           trunk build --release --public-url ./ --dist target/offline
           GECKODRIVER="$GECKOWEBDRIVER/geckodriver" python3 tests/offline.py target/offline
           CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver" python3 tests/offline.py target/offline
+
+  # Publish main to GitHub Pages, through pages.yml, once every check above
+  # has passed on a push to it; never from a pull request.
+  pages:
+    needs: [test, msrv, app, dom]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/pages.yml

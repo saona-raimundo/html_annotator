@@ -6,21 +6,17 @@
 # the same ../docs path locally, so what is served is what was tested.
 name: pages
 
+# Called by checks.yml on a push to main, once every check has passed, so
+# that what fails a check is never published; or run by hand, from the
+# Actions tab, to publish main again.
 on:
-  push:
-    branches: [main]
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
   pages: write
   id-token: write
-
-# One deployment at a time; do not cancel one in flight, a half-published
-# Pages site is worse than a stale one.
-concurrency:
-  group: pages
-  cancel-in-progress: false
 
 jobs:
   build:
@@ -47,6 +43,11 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    # One deployment at a time; do not cancel one in flight, a half-published
+    # Pages site is worse than a stale one.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

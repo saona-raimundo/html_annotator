@@ -13,6 +13,10 @@ Also, we try to adhere to the [Conventional Commits specification](https://www.c
   origin. It now keeps, and answers, only what lies under the app's own
   path. The offline check serves the app under a path of its own, as
   Pages does, beside a page its page links to.
+- CI publishes to GitHub Pages only once every check has passed on a
+  push to main: `checks.yml` calls `pages.yml` after its other jobs,
+  where `pages.yml` ran on every push, failing checks or not. It still
+  runs by hand, from the Actions tab, to publish main again.
 
 ## [0.1.0] - 2026-12-17
 
