@@ -304,6 +304,10 @@ as they were built.
   - Fixed: an interface test failed in Chrome under WebDriver, where a page is
     780 pixels wide: it dragged the sidebar to 500 pixels, more than such a
     window leaves it. It now drags halfway to the widest the window allows.
+  - Fixed: the offline check made the WebAssembly's name from the
+    script's, as trunk 0.21 names them, so with trunk 0.22, which names
+    each by a hash of its own, it failed in CI. It now finds each by its
+    own name, and on GitHub a failure of it shows on the run's summary.
   - Fixed: the documentation of `Colour::shades` linked two private
     constants, which docs.rs cannot show. CI now builds the documentation
     with rustdoc's warnings as errors.

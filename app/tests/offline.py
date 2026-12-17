@@ -18,6 +18,7 @@ import functools
 import http.server
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -25,6 +26,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -154,21 +156,24 @@ let tries = 0;
 
 
 def built(dist):
-    """The names of a build's script and WebAssembly."""
+    """The names of a build's script and WebAssembly. Each has a hash of its
+    own since trunk 0.22, where 0.21 gave both the script's."""
     script = next(dist.glob("html_annotator_app-*.js")).name
-    return script, script.removesuffix(".js") + "_bg.wasm"
+    module = next(dist.glob("html_annotator_app-*_bg.wasm")).name
+    return script, module
 
 
 def rebuilt(dist, into, new):
     """`dist` as another build would be: the same files, but the script and
     WebAssembly named by the hash `new`, as trunk names them by theirs."""
     shutil.copytree(dist, into, dirs_exist_ok=True)
-    script, module = built(into)
-    old = script.removeprefix("html_annotator_app-").removesuffix(".js")
-    (into / script).rename(into / script.replace(old, new))
-    (into / module).rename(into / module.replace(old, new))
     page = into / "index.html"
-    page.write_text(page.read_text().replace(old, new))
+    text = page.read_text()
+    for name in built(into):
+        renamed = re.sub(r"^html_annotator_app-[0-9a-f]+", f"html_annotator_app-{new}", name)
+        (into / name).rename(into / renamed)
+        text = text.replace(name, renamed)
+    page.write_text(text)
     return into
 
 
@@ -176,9 +181,10 @@ def main():
     source = Path(sys.argv[1]).resolve()
     port = free_port()
     app = f"http://127.0.0.1:{port}/"
-    browser = Browser()
+    browser = None
     first = tempfile.TemporaryDirectory()
     try:
+        browser = Browser()
         # Trunk writes a build's hash in hex with no leading zeros, so one
         # in sixteen has fewer than sixteen digits: the build served first
         # here has fifteen, and the deploy must still forget it.
@@ -216,11 +222,22 @@ def main():
                 "and forgets the old build's",
             )
             server.stop()
-    except Failure as failure:
-        print(f"FAILED: {failure}")
+    except Exception as error:
+        if isinstance(error, Failure):
+            message = str(error)
+        else:
+            traceback.print_exc()
+            message = f"{type(error).__name__}: {error}"
+        print(f"FAILED: {message}")
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            # An annotation, which the run's summary shows without its log.
+            browser_name = "Firefox" if os.environ.get("GECKODRIVER") else "Chrome"
+            escaped = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+            print(f"::error title=offline.py in {browser_name}::{escaped}")
         sys.exit(1)
     finally:
-        browser.close()
+        if browser is not None:
+            browser.close()
         first.cleanup()
 
 
