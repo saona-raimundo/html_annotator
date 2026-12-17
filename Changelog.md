@@ -8,6 +8,15 @@ Also, we try to adhere to the [Conventional Commits specification](https://www.c
 
 ## [Unreleased]
 
+- Comments and replies are written in Markdown: a new one is a
+  `TextualBody` in `text/markdown` (RFC 7763), and one there already
+  keeps its format, so a plain comment from another tool stays plain.
+  `html_annotator::format` reads a body's format, and Markdown as this
+  tool reads it: CommonMark with tables, strikethrough and formulas
+  between dollars, through pulldown-cmark. The Markdown export writes a
+  Markdown comment as it was written, but for its raw HTML, written as
+  text, and a code fence it leaves open, closed, so that neither runs
+  on into the rest of the export.
 - Fixed: the service worker kept the page of its author's site, which
   the app's page links to and which GitHub Pages serves from the same
   origin. It now keeps, and answers, only what lies under the app's own

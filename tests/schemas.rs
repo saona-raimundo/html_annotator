@@ -12,6 +12,8 @@
 //!   TimeState and both selectors…) is found, by name;
 //! * a reply's motivation and its text's purpose are among those the model
 //!   lists;
+//! * comments and replies are in Markdown, `text/markdown`, a media type
+//!   the suite recognises;
 //! * the replies the export for an LLM asks a model to fill in meet every
 //!   MUST once filled, as software's, in Markdown, and come back as replies;
 //! * the questions put to models in `tests/llm`, written as the app writes
@@ -481,6 +483,23 @@ fn a_reply_meets_every_must_and_replies_in_the_suite_s_terms() {
     broken["body"]["purpose"] = serde_json::json!("answering");
     assert!(!motivation.is_valid(&broken));
     assert!(!purpose.is_valid(&broken["body"]));
+}
+
+#[test]
+fn comments_and_replies_are_markdown_in_a_format_the_suite_recognises() {
+    // `format` SHOULD be a media type (§3.2.1), and `text/markdown` is one
+    // (RFC 7763). The suite's check means something: a format without its
+    // top-level type fails it.
+    let format = definition_in("bodyTarget.json", "formatValidIfPresent");
+    let comment = serde_json::to_value(&ours()[0]).unwrap();
+    let reply = serde_json::to_value(reply()).unwrap();
+    for body in [&comment["body"], &reply["body"]] {
+        assert_eq!(body["format"], "text/markdown");
+        assert!(format.is_valid(body));
+        let mut broken = body.clone();
+        broken["format"] = serde_json::json!("markdown");
+        assert!(!format.is_valid(&broken));
+    }
 }
 
 /// The replies the export for an LLM asks for, on the comments of

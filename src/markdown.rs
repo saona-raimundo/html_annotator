@@ -21,10 +21,21 @@
 //! The replies to an annotation are a list under it, in the order they were
 //! made.
 //!
+//! A comment in Markdown, as this tool writes them, is written as it was
+//! written, but for what would reach past it into the rest of the export:
+//! its raw HTML is written as text, as the app shows it, and a code fence it
+//! leaves open is closed, where it ends in the app too. A plain comment's
+//! lines are paragraphs, their leading block markers escaped.
+//!
 //! The TeX is read from the loaded document, through the [`Outline`]: an
 //! annotation that cannot be anchored has no formulas to look up, and its
 //! quote falls back to `exact`.
 
+use std::ops::Range;
+
+use pulldown_cmark::{CodeBlockKind, Event, Tag};
+
+use crate::format::{self, Format, Text};
 use crate::model::{About, Annotation};
 use crate::outline::{Math, Outline, Piece};
 use crate::place::Placed;
@@ -131,8 +142,9 @@ fn item(quote: &str, placed: &Placed) -> String {
         out.push('\n');
     }
     for reply in &placed.replies {
-        // A reply's later paragraphs are indented to stay in its item.
+        // A reply's later lines are indented to stay in its item.
         for (i, paragraph) in paragraphs(reply).into_iter().enumerate() {
+            let paragraph = nested(&paragraph);
             match i {
                 0 => out.push_str(&format!("- {paragraph}\n")),
                 _ => out.push_str(&format!("\n  {paragraph}\n")),
@@ -142,8 +154,24 @@ fn item(quote: &str, placed: &Placed) -> String {
     out
 }
 
+/// `paragraph` with its lines after the first indented by two spaces, as a
+/// list item's take them; blank lines stay blank.
+fn nested(paragraph: &str) -> String {
+    paragraph
+        .split('\n')
+        .enumerate()
+        .map(|(i, line)| match i {
+            0 => line.to_string(),
+            _ if line.is_empty() => String::new(),
+            _ => format!("  {line}"),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// What an annotation says, as paragraphs: a comment's lines, the
-/// attribution closing the last. A plain highlight has the attribution
+/// attribution closing the last, or a comment in Markdown as written,
+/// followed by the attribution. A plain highlight has the attribution
 /// alone.
 fn paragraphs(annotation: &Annotation) -> Vec<String> {
     let attribution = [
@@ -154,6 +182,16 @@ fn paragraphs(annotation: &Annotation) -> Vec<String> {
     .flatten()
     .collect::<Vec<_>>()
     .join(", ");
+
+    if let Some(Text {
+        value,
+        format: Format::Markdown,
+    }) = annotation.comment_text()
+    {
+        if !value.trim().is_empty() {
+            return as_written(value, &attribution);
+        }
+    }
 
     let mut paragraphs: Vec<String> = annotation
         .comment()
@@ -170,6 +208,111 @@ fn paragraphs(annotation: &Annotation) -> Vec<String> {
         }
     }
     paragraphs
+}
+
+/// A comment in Markdown, as written but made safe to stand in the export,
+/// then its attribution: closing its last paragraph, as a plain comment's
+/// does, or a paragraph of its own when the comment ends otherwise, or when
+/// closing it would turn its last line into something else.
+fn as_written(comment: &str, attribution: &str) -> Vec<String> {
+    let text = fence_closed(&html_as_text(comment.replace("\r\n", "\n").trim()));
+    if attribution.is_empty() {
+        return vec![text];
+    }
+    let attributed = format!("{text} — {attribution}");
+    let ends_in_paragraph = matches!(blocks(&text).last(), Some((Some(Tag::Paragraph), _)));
+    if ends_in_paragraph && alike(&blocks(&attributed), &blocks(&text)) {
+        vec![attributed]
+    } else {
+        vec![text, format!("— {attribution}")]
+    }
+}
+
+/// Whether `one` and `other` are the same kinds of blocks, in the same order.
+fn alike(one: &[(Option<Tag>, Range<usize>)], other: &[(Option<Tag>, Range<usize>)]) -> bool {
+    one.len() == other.len()
+        && one
+            .iter()
+            .zip(other)
+            .all(|((one, _), (other, _))| match (one, other) {
+                (Some(one), Some(other)) => {
+                    std::mem::discriminant(one) == std::mem::discriminant(other)
+                }
+                (None, None) => true,
+                _ => false,
+            })
+}
+
+/// The outermost blocks of `text`, in order, each with where it lies: its
+/// tag, or none for a thematic break.
+fn blocks(text: &str) -> Vec<(Option<Tag<'_>>, Range<usize>)> {
+    let mut depth = 0usize;
+    let mut found = Vec::new();
+    for (event, range) in format::markdown(text).into_offset_iter() {
+        match event {
+            Event::Start(tag) => {
+                if depth == 0 {
+                    found.push((Some(tag), range));
+                }
+                depth += 1;
+            }
+            Event::End(_) => depth -= 1,
+            Event::Rule if depth == 0 => found.push((None, range)),
+            _ => {}
+        }
+    }
+    found
+}
+
+/// `text` with a backslash before each `<` that opens raw HTML, until none
+/// is left. The app shows raw HTML as text; and some, an HTML comment say,
+/// would otherwise run on to the end of the export. A block of HTML, once
+/// escaped, can leave HTML in its lines, hence the rounds; each escapes at
+/// least one `<`, so they end.
+fn html_as_text(text: &str) -> String {
+    let mut text = text.to_string();
+    loop {
+        let mut opening: Vec<usize> = format::markdown(&text)
+            .into_offset_iter()
+            .filter(|(event, _)| matches!(event, Event::Html(_) | Event::InlineHtml(_)))
+            .filter_map(|(_, range)| {
+                let piece = &text[range.clone()];
+                let lead = piece.len() - piece.trim_start().len();
+                piece[lead..].starts_with('<').then_some(range.start + lead)
+            })
+            .collect();
+        if opening.is_empty() {
+            return text;
+        }
+        opening.sort_unstable();
+        opening.dedup();
+        for at in opening.into_iter().rev() {
+            text.insert(at, '\\');
+        }
+    }
+}
+
+/// `text`, closed if its last block is a code fence left open. In the app,
+/// such a fence ends with the comment; here, what follows would be taken
+/// into its code. Fences inside a list or a quote end with it.
+fn fence_closed(text: &str) -> String {
+    if let Some((Some(Tag::CodeBlock(CodeBlockKind::Fenced(_))), range)) = blocks(text).last() {
+        let mut lines = text[range.clone()].lines();
+        let opening = lines.next().unwrap_or_default().trim_start();
+        let mark = opening.chars().next().unwrap_or('`');
+        let length = opening.chars().take_while(|&c| c == mark).count();
+        // A closing fence: as long as the opening one or longer, of the same
+        // character, indented by three spaces at most.
+        let closed = lines.last().is_some_and(|line| {
+            let indent = line.len() - line.trim_start_matches(' ').len();
+            let fence = line[indent..].trim_end();
+            indent <= 3 && fence.len() >= length && fence.chars().all(|c| c == mark)
+        });
+        if !closed {
+            return format!("{text}\n{}", mark.to_string().repeat(length));
+        }
+    }
+    text.to_string()
 }
 
 /// Pieces of text as one line of Markdown: prose escaped, TeX between
@@ -254,7 +397,7 @@ mod tests {
     use super::*;
     use crate::anchor::{Anchoring, Method, Unanchored};
     use crate::model::{
-        Agent, Annotation, OneOrMany, Selector, SpecificResource, TextQuoteSelector,
+        Agent, Annotation, Body, OneOrMany, Selector, SpecificResource, TextQuoteSelector,
     };
     use crate::outline::{Formula, Heading};
     use crate::place::{Identity, place};
@@ -308,6 +451,34 @@ mod tests {
             target,
             comment,
         )
+    }
+
+    /// `annotation` with its comment in plain text, as other tools write
+    /// them.
+    fn plain(mut annotation: Annotation) -> Annotation {
+        match &mut annotation.body {
+            Some(OneOrMany::One(Body::Textual(body))) => {
+                body.format = Some("text/plain".to_string());
+            }
+            _ => panic!("a comment of one body"),
+        }
+        annotation
+    }
+
+    /// The outermost blocks of `markdown`, by kind, as a reader of the
+    /// export sees them: `Heading`, `BlockQuote`, `Paragraph`…
+    fn outline_of(markdown: &str) -> Vec<String> {
+        blocks(markdown)
+            .into_iter()
+            .map(|(tag, _)| match tag {
+                Some(tag) => format!("{tag:?}")
+                    .split(|c: char| !c.is_alphanumeric())
+                    .next()
+                    .unwrap_or_default()
+                    .to_string(),
+                None => "Rule".to_string(),
+            })
+            .collect()
     }
 
     fn rendered(annotations: &[Annotation]) -> String {
@@ -368,8 +539,12 @@ mod tests {
     }
 
     #[test]
-    fn comment_lines_become_paragraphs_and_the_last_takes_the_attribution() {
-        let out = rendered(&[annotation("Plain words", "one\n\n two \nthree", None)]);
+    fn a_plain_comment_s_lines_become_paragraphs_and_the_last_takes_the_attribution() {
+        let out = rendered(&[plain(annotation(
+            "Plain words",
+            "one\n\n two \nthree",
+            None,
+        ))]);
         assert!(
             out.ends_with("\none\n\ntwo\n\nthree — 2026-10-11\n"),
             "{out}"
@@ -402,13 +577,13 @@ mod tests {
                 "Is this bound tight?",
                 Some("Rai"),
             ),
-            reply(
+            plain(reply(
                 "urn:first",
                 "urn:the value converges at rate O(1/n)",
                 "It is.\n- Lemma 2 shows it.",
                 "Ana",
                 "2026-10-12T09:00:00Z",
-            ),
+            )),
             annotation("Plain words", "", None),
             reply(
                 "urn:on-a-highlight",
@@ -513,16 +688,134 @@ mod tests {
     }
 
     #[test]
-    fn a_comment_keeps_its_emphasis_but_not_a_heading() {
+    fn a_plain_comment_keeps_its_emphasis_but_not_a_heading() {
         // A marker that starts a line is escaped whatever follows it, as in
         // pdf_annotation_extractor; emphasis inside a line is the writer's.
-        let out = rendered(&[annotation(
+        let out = rendered(&[plain(annotation(
             "Plain words",
             "# not a heading\nkeep *this*",
             None,
-        )]);
+        ))]);
         assert!(
             out.contains("\n\\# not a heading\n\nkeep *this* — 2026-10-11\n"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn a_markdown_comment_is_written_as_it_was_written() {
+        // Ending otherwise than in a paragraph, here in a list, it is
+        // followed by its attribution, a paragraph of its own.
+        let out = rendered(&[annotation(
+            "the value converges at rate O(1/n)",
+            "Two points:\n\n- *first*, see $x^2$\n- second",
+            Some("Rai"),
+        )]);
+        assert!(
+            out.contains(
+                "\n> the value converges at rate $O(1/n)$\n\n\
+                 Two points:\n\n- *first*, see $x^2$\n- second\n\n— Rai, 2026-10-11\n"
+            ),
+            "{out}"
+        );
+        // Ending in a paragraph, it takes the attribution, as a plain
+        // comment does.
+        let out = rendered(&[annotation(
+            "Plain words",
+            "One.\n\nTwo, *really*.",
+            Some("Rai"),
+        )]);
+        assert!(
+            out.ends_with("\nOne.\n\nTwo, *really*. — Rai, 2026-10-11\n"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn the_attribution_does_not_turn_a_last_line_into_a_list() {
+        // `1.` alone cannot interrupt a paragraph, but `1. — Rai` can.
+        let out = rendered(&[annotation("Plain words", "See\n1.", Some("Rai"))]);
+        assert!(out.ends_with("\nSee\n1.\n\n— Rai, 2026-10-11\n"), "{out}");
+    }
+
+    #[test]
+    fn nothing_in_a_markdown_comment_runs_on_into_what_follows() {
+        // A code fence left open, and an HTML comment, would each take the
+        // rest of the export: the fence is closed, and raw HTML is written
+        // as text, as the app shows it.
+        let out = rendered(&[
+            annotation("Under assumption A2", "```\nopen code", Some("Rai")),
+            annotation(
+                "the value converges at rate O(1/n)",
+                "<!-- an HTML comment, open\n\nand <b>this</b>",
+                Some("Rai"),
+            ),
+            annotation("Plain words", "After.", Some("Rai")),
+        ]);
+        assert_eq!(
+            outline_of(&out),
+            [
+                "Heading",
+                "Paragraph",
+                "Heading",
+                "BlockQuote",
+                "CodeBlock",
+                "Paragraph",
+                "BlockQuote",
+                "Paragraph",
+                "Paragraph",
+                "Heading",
+                "BlockQuote",
+                "Paragraph",
+            ],
+            "{out}"
+        );
+        assert!(
+            out.contains("\n```\nopen code\n```\n\n— Rai, 2026-10-11\n"),
+            "{out}"
+        );
+        assert!(
+            out.contains(
+                "\n\\<!-- an HTML comment, open\n\nand \\<b>this\\</b> — Rai, 2026-10-11\n"
+            ),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn a_markdown_reply_stays_in_its_item() {
+        let out = rendered(&[
+            annotation(
+                "the value converges at rate O(1/n)",
+                "Is this bound tight?",
+                Some("Rai"),
+            ),
+            reply(
+                "urn:first",
+                "urn:the value converges at rate O(1/n)",
+                "It is:\n\n```\nx\n```\n\nsee *Lemma 2*.",
+                "Ana",
+                "2026-10-12T09:00:00Z",
+            ),
+            reply(
+                "urn:second",
+                "urn:the value converges at rate O(1/n)",
+                "- Thanks.",
+                "Rai",
+                "2026-10-13T09:00:00Z",
+            ),
+        ]);
+        assert!(
+            out.ends_with(
+                "\n- It is:\n\n  ```\n  x\n  ```\n\n  see *Lemma 2*. — Ana, 2026-10-12\n\
+                 - - Thanks.\n\n  — Rai, 2026-10-13\n"
+            ),
+            "{out}"
+        );
+        // One list, the replies, after the comment.
+        assert_eq!(
+            outline_of(&out)[3..],
+            ["BlockQuote", "Paragraph", "List"],
             "{out}"
         );
     }

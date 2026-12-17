@@ -31,6 +31,11 @@ sha2 = "0.10"
 # Default features off as in pdf_annotation_extractor: nothing here needs a
 # time zone database or the current time, which the caller supplies.
 jiff = { version = "0.2", default-features = false, features = ["std"] }
+# Comments are written in Markdown. The export writes them as they were
+# written, and must know where their blocks end; the app reads them with
+# the same parser, which this crate re-exports. Its default features are
+# an HTML renderer and a command line, neither of which is used.
+pulldown-cmark = { version = "0.13", default-features = false }
 
 [dev-dependencies]
 # Only for tests/schemas.rs, which validates every file this crate writes

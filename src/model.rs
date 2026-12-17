@@ -16,6 +16,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::format::{Format, Text};
 use crate::region::{MEDIA_FRAGMENTS, Region};
 
 /// The JSON-LD context every annotation document names.
@@ -162,7 +163,7 @@ impl Annotation {
     ///
     /// A comment that is empty once trimmed makes a plain highlight: no body,
     /// and the motivation `highlighting`. Otherwise the body is one
-    /// `TextualBody` in `text/plain`, and it repeats the annotation's creator
+    /// `TextualBody` in `text/markdown`, and it repeats the annotation's creator
     /// and creation time, because the REC says the Annotation and the Body
     /// SHOULD each have exactly one of both.
     ///
@@ -200,9 +201,9 @@ impl Annotation {
     ///
     /// The motivation is `replying` (§3.3.5), and the target the annotation
     /// answered, by its IRI alone, as in the Vocabulary's example of
-    /// `replying` (§2.3.12). Its text is a `TextualBody` whose purpose is
-    /// `replying` too, with its creator and creation time, as a comment's
-    /// is. It has no colour: it is shown in its thread's.
+    /// `replying` (§2.3.12). Its text is a `TextualBody` in Markdown whose
+    /// purpose is `replying` too, with its creator and creation time, as a
+    /// comment's is. It has no colour: it is shown in its thread's.
     pub fn reply(
         id: String,
         created: String,
@@ -239,6 +240,10 @@ impl Annotation {
     /// motivation follows only when it is one this tool sets: a `tagging`
     /// annotation made elsewhere keeps its motivation whatever happens to its
     /// comment.
+    ///
+    /// A new comment is a `TextualBody` in Markdown (§3.2.4). One that is
+    /// there already keeps its format: a plain comment made elsewhere, or a
+    /// `bodyValue`, stays plain text, as its writer meant it to be read.
     pub fn set_comment(&mut self, comment: &str, now: String) {
         self.write_comment(comment, now.clone());
         self.modified = Some(now);
@@ -314,7 +319,7 @@ impl Annotation {
                     creator,
                     created: Some(now),
                     purpose: Some(OneOrMany::One(purpose.to_string())),
-                    ..TextualBody::plain(comment)
+                    ..TextualBody::markdown(comment)
                 }));
             }
         }
@@ -348,15 +353,41 @@ impl Annotation {
 
     /// The comment: the first textual body meant as one, or `bodyValue`.
     pub fn comment(&self) -> Option<&str> {
+        self.comment_text().map(|text| text.value)
+    }
+
+    /// The comment and how it is written: the first textual body meant as
+    /// one, in its format, or `bodyValue`, which is plain text (§3.2.5).
+    pub fn comment_text(&self) -> Option<Text<'_>> {
         self.body
             .iter()
             .flatten()
             .find(|body| body.is_comment())
             .and_then(|body| match body {
-                Body::Textual(body) => Some(body.value.as_str()),
+                Body::Textual(body) => Some(body.text()),
                 Body::Other(_) => None,
             })
-            .or(self.body_value.as_deref())
+            .or(self.body_value.as_deref().map(|value| Text {
+                value,
+                format: Format::Plain,
+            }))
+    }
+
+    /// Its texts meant as something else than a comment, a tag or a
+    /// question say, each with its purposes (§3.3.5), in the order they
+    /// come.
+    pub fn purposed_texts(&self) -> impl Iterator<Item = (Vec<&str>, Text<'_>)> {
+        self.body
+            .iter()
+            .flatten()
+            .filter(|body| !body.is_comment())
+            .filter_map(|body| match body {
+                Body::Textual(body) => Some((
+                    body.purpose.iter().flatten().map(String::as_str).collect(),
+                    body.text(),
+                )),
+                Body::Other(_) => None,
+            })
     }
 
     /// Whether it carries text and all of it is blank: a comment or a reply
@@ -508,15 +539,32 @@ pub struct TextualBody {
 impl TextualBody {
     /// A `text/plain` comment.
     pub fn plain(value: &str) -> Self {
+        Self::comment(value, Format::Plain)
+    }
+
+    /// A comment in Markdown, `text/markdown`: as this tool writes them.
+    pub fn markdown(value: &str) -> Self {
+        Self::comment(value, Format::Markdown)
+    }
+
+    fn comment(value: &str, format: Format) -> Self {
         TextualBody {
             kind: TextualBodyType,
             value: value.to_string(),
-            format: Some("text/plain".to_string()),
+            format: Some(format.media_type().to_string()),
             purpose: Some(OneOrMany::One(COMMENTING.to_string())),
             creator: None,
             created: None,
             modified: None,
             extra: Map::new(),
+        }
+    }
+
+    /// Its value, and how it is written, by its format.
+    pub fn text(&self) -> Text<'_> {
+        Text {
+            value: &self.value,
+            format: Format::of(self.format.as_deref()),
         }
     }
 }
@@ -974,7 +1022,7 @@ mod tests {
                 r#""generator":{"type":"Software","name":"HTML annotator"},"#,
                 r#""body":{"type":"TextualBody","#,
                 r#""value":"Is this bound tight? The example in §3 suggests otherwise.","#,
-                r#""format":"text/plain","purpose":"commenting","#,
+                r#""format":"text/markdown","purpose":"commenting","#,
                 r#""creator":"urn:uuid:0b6f3c1e-7a42-4f0e-9d4b-5c2e8a1f9e37","#,
                 r#""created":"2026-10-11T14:02:11Z"},"#,
                 r#""target":{"type":"SpecificResource","#,
@@ -1104,6 +1152,129 @@ mod tests {
         assert_eq!(annotation.body_value, None);
     }
 
+    #[test]
+    fn a_comment_is_written_in_markdown_and_edited_in_the_format_it_has() {
+        // Ours, new: Markdown.
+        let made = mine("*Tight?*");
+        assert_eq!(
+            made.comment_text(),
+            Some(Text {
+                value: "*Tight?*",
+                format: Format::Markdown
+            })
+        );
+        // Another tool's, plain: edited, it stays plain, as its writer
+        // meant it to be read.
+        let mut plain: Annotation = serde_json::from_value(json!({
+            "id": "urn:x",
+            "type": "Annotation",
+            "body": {"type": "TextualBody", "value": "a*b*c", "format": "text/plain"},
+            "target": "http://example.org/page1"
+        }))
+        .unwrap();
+        plain.set_comment("a*b*c, edited", "2026-10-12T09:00:00Z".to_string());
+        let value = serde_json::to_value(&plain).unwrap();
+        assert_eq!(value["body"]["format"], "text/plain");
+        assert_eq!(
+            plain.comment_text().map(|text| text.format),
+            Some(Format::Plain)
+        );
+    }
+
+    #[test]
+    fn a_comment_is_read_in_its_format() {
+        let read = |annotation: serde_json::Value| {
+            let annotation: Annotation = serde_json::from_value(annotation).unwrap();
+            annotation
+                .comment_text()
+                .map(|text| (text.value.to_string(), text.format))
+        };
+        let with = |format: serde_json::Value| {
+            read(json!({
+                "id": "urn:x",
+                "type": "Annotation",
+                "body": {"type": "TextualBody", "value": "Text", "format": format},
+                "target": "http://example.org/page1"
+            }))
+        };
+        assert_eq!(
+            with(json!("text/markdown")),
+            Some(("Text".into(), Format::Markdown))
+        );
+        assert_eq!(
+            with(json!("text/html")),
+            Some(("Text".into(), Format::Html))
+        );
+        assert_eq!(
+            with(json!("text/plain")),
+            Some(("Text".into(), Format::Plain))
+        );
+        // No format, or one this tool cannot show: as it is written.
+        assert_eq!(with(json!(null)), Some(("Text".into(), Format::Plain)));
+        assert_eq!(
+            with(json!("image/png")),
+            Some(("Text".into(), Format::Plain))
+        );
+        // `bodyValue` is plain text (§3.2.5).
+        assert_eq!(
+            read(json!({
+                "id": "urn:x",
+                "type": "Annotation",
+                "bodyValue": "**Text**",
+                "target": "http://example.org/page1"
+            })),
+            Some(("**Text**".into(), Format::Plain))
+        );
+    }
+
+    #[test]
+    fn texts_with_other_purposes_are_found_with_them() {
+        let annotation: Annotation = serde_json::from_value(json!({
+            "id": "urn:x",
+            "type": "Annotation",
+            "body": [
+                {"type": "TextualBody", "value": "love", "purpose": "tagging"},
+                {"type": "TextualBody", "value": "nice", "purpose": "commenting"},
+                {"type": "TextualBody", "value": "Why *here*?", "format": "text/markdown",
+                 "purpose": "questioning"},
+                {"type": "TextualBody", "value": "both", "purpose": ["describing", "classifying"]},
+                "http://example.org/description1",
+                {"type": "TextualBody", "value": "no purpose"}
+            ],
+            "target": "http://example.org/page1"
+        }))
+        .unwrap();
+        // The comment is not among them, nor what is not a text.
+        assert_eq!(annotation.comment(), Some("nice"));
+        let found: Vec<(Vec<&str>, Text)> = annotation.purposed_texts().collect();
+        assert_eq!(
+            found,
+            vec![
+                (
+                    vec!["tagging"],
+                    Text {
+                        value: "love",
+                        format: Format::Plain
+                    }
+                ),
+                (
+                    vec!["questioning"],
+                    Text {
+                        value: "Why *here*?",
+                        format: Format::Markdown
+                    }
+                ),
+                (
+                    vec!["describing", "classifying"],
+                    Text {
+                        value: "both",
+                        format: Format::Plain
+                    }
+                ),
+            ]
+        );
+    }
+
     // -------------------------------------------------------- shapes on wire
 
     #[test]
@@ -1228,7 +1399,7 @@ mod tests {
                 r#""creator":{"id":"urn:uuid:0b6f3c1e-7a42-4f0e-9d4b-5c2e8a1f9e37","type":"Person","name":"Rai"},"#,
                 r#""generator":{"type":"Software","name":"HTML annotator"},"#,
                 r#""body":{"type":"TextualBody","value":"It is tight: see Lemma 2.","#,
-                r#""format":"text/plain","purpose":"replying","#,
+                r#""format":"text/markdown","purpose":"replying","#,
                 r#""creator":"urn:uuid:0b6f3c1e-7a42-4f0e-9d4b-5c2e8a1f9e37","#,
                 r#""created":"2026-12-16T09:30:00Z"},"#,
                 r#""target":"urn:uuid:6f1c2e8a-3b0d-4c55-9e2a-1d7f0b9c4a21"}"#,

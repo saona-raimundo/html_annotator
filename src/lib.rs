@@ -8,6 +8,8 @@
 //! reads and writes the annotation files.
 //!
 //! * [`model`]: the W3C types themselves, which are also the file format.
+//! * [`mod@format`]: how a text is written, plain, in Markdown or in HTML, and
+//!   Markdown as this tool reads it.
 //! * [`Projection`]: the document text, indexed by code point, as the REC
 //!   requires offsets to be counted.
 //! * [`select()`]: a span to a `TextQuoteSelector` and a
@@ -45,6 +47,9 @@ pub use model::{
     SpecificResource, State, Target, TextPositionSelector, TextQuoteSelector, TextualBody,
     TimeState,
 };
+
+pub mod format;
+pub use format::{Format, Text};
 
 pub mod region;
 pub use region::{MEDIA_FRAGMENTS, Region};
